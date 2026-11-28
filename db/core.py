@@ -1415,9 +1415,44 @@ class Database:
             return []
         p = self._ph()
         return self._query(
-            f"SELECT ad_id, page_id, collation_id, product_key, last_seen_active FROM meta_ads "
+            f"SELECT ad_id, page_id, collation_id, product_key, last_seen_active, "
+            f"preview_image_url, video_url, video_sd_url FROM meta_ads "
             f"WHERE is_active = 1 AND (market IS NULL OR market = 'dz') "
             f"AND page_id IN ({', '.join([p] * len(page_ids))})", tuple(page_ids))
+
+    def refresh_ad_media(self, fresh: dict[str, dict]) -> int:
+        """fresh = {ad_id: {preview_image_url, video_url, video_sd_url}} taken
+        from Meta's current answer. Facebook media links are signed and expire
+        after a few days; the check sees every running ad, so it writes the
+        new links back. An empty or non-web value keeps the stored one.
+        Returns how many ads got at least one new link."""
+        cols = ("preview_image_url", "video_url", "video_sd_url")
+        p = self._ph()
+        rows = []
+        for aid, media in (fresh or {}).items():
+            vals = []
+            for c in cols:
+                v = str((media or {}).get(c) or "").strip()
+                vals.append(v if v.lower().startswith(("http://", "https://")) else "")
+            if any(vals):
+                rows.append((str(aid), vals))
+        if not rows:
+            return 0
+        sets = ", ".join(f"{c} = COALESCE(NULLIF({p}, ''), {c})" for c in cols)
+        # Only rows where a non-empty new link differs from the stored one.
+        changed = " OR ".join(f"({p} <> '' AND COALESCE({c}, '') <> {p})" for c in cols)
+        sql = f"UPDATE meta_ads SET {sets} WHERE ad_id = {p} AND ({changed})"
+        n = 0
+        conn = self._connect()
+        try:
+            cur = conn.cursor()
+            for aid, (img, vid, sd) in rows:
+                cur.execute(sql, (img, vid, sd, aid, img, img, vid, vid, sd, sd))
+                n += max(0, cur.rowcount or 0)
+            conn.commit()
+        finally:
+            conn.close()
+        return n
 
     @_changes_ads
     def apply_status_check(self, confirmed: dict[str, str], stopped: list[str]) -> None:

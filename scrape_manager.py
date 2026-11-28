@@ -408,7 +408,8 @@ class ScrapeManager:
                         progress("⏸ " + outcome["error"])
                 self.state["scraped"] = st.get("confirmed", 0) + st.get("stopped", 0)
                 outcome["summary"] = {k: st.get(k, 0) for k in ("confirmed", "stopped", "new", "pages",
-                                                                "skipped_batches", "requests")}
+                                                                "skipped_batches", "requests",
+                                                                "media_fixed")}
                 if outcome["status"] == "done":
                     outcome["completed"] = not st.get("skipped_batches")
                 st["finished_at"] = datetime.now(timezone.utc).isoformat()
@@ -417,7 +418,8 @@ class ScrapeManager:
                                json.dumps(st, ensure_ascii=False))
                 progress(f"🏁 {'فحص المنتجات الرابحة' if winning else 'فحص الحالة'}: "
                          f"{st.get('confirmed', 0)} نشط مؤكد، {st.get('stopped', 0)} توقف، "
-                         f"{st.get('new', 0)} إعلان جديد، {st.get('requests', 0)} طلب.")
+                         f"{st.get('new', 0)} إعلان جديد، {st.get('media_fixed', 0)} رابط صورة/فيديو جُدّد، "
+                         f"{st.get('requests', 0)} طلب.")
 
             elif mode == MONTH_MODE:
                 # Whole market for a date range, one launch day x language per

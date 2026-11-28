@@ -21,11 +21,18 @@ Safety rules, because Meta answers a soft-blocked IP with empty results
 An ad counts as running when Meta returns it, another copy of the same
 collation group (Meta shows one copy per group), or another ad of the same
 page for the same product (product_key).
+
+Media repair: Facebook image/video links are signed and expire after a few
+days, so stored cards go blank. Every ad Meta returns carries fresh links;
+they are written back for the ad itself, and for a copy of the same
+collation group (same creative) whose stored link is expired or missing.
+No extra request is made.
 """
 from __future__ import annotations
 
 import logging
 import time
+from urllib.parse import parse_qs, urlparse
 from typing import Callable, Optional
 
 from engine import active_ads_of_pages, rotate_and_wait_ready
@@ -43,6 +50,55 @@ BATCH_PAUSE_SEC = 3
 
 class Blocked(Exception):
     """Meta answers empty: stop and retry later, mark nothing."""
+
+MEDIA_COLS = ("preview_image_url", "video_url", "video_sd_url")
+EXPIRY_MARGIN_SEC = 24 * 3600  # treat a link that dies within a day as broken
+
+
+def link_expired(url: str, now: Optional[float] = None) -> bool:
+    """True when a stored media link is missing or its Facebook signature
+    (``oe=`` hex Unix time) has expired or ends within a day. Links without
+    that parameter are unknown, hence kept."""
+    url = str(url or "").strip()
+    if not url:
+        return True
+    try:
+        oe = parse_qs(urlparse(url).query).get("oe", [""])[0]
+        if not oe:
+            return False
+        return int(oe, 16) < (now if now is not None else time.time()) + EXPIRY_MARGIN_SEC
+    except (ValueError, TypeError):
+        return False
+
+
+def _ad_media(a) -> dict:
+    return {c: str(getattr(a, c, "") or "") for c in MEDIA_COLS}
+
+
+def fresh_media(ours: list[dict], ads, now: Optional[float] = None) -> dict:
+    """{ad_id: media} to write back for our ads, from Meta's answer."""
+    by_id, by_coll = {}, {}
+    for a in ads:
+        m = _ad_media(a)
+        if not any(m.values()):
+            continue
+        by_id[str(a.ad_id)] = m
+        if a.collation_id:
+            by_coll.setdefault(str(a.collation_id), m)
+    out = {}
+    for r in ours:
+        aid = str(r["ad_id"])
+        if aid in by_id:
+            out[aid] = by_id[aid]
+            continue
+        cid = str(r.get("collation_id") or "")
+        if cid and cid in by_coll:
+            # A sibling copy shows the same creative: borrow it only when ours is dead.
+            broken = link_expired(r.get("preview_image_url"), now) and (
+                not r.get("video_url") or link_expired(r.get("video_url"), now))
+            if broken:
+                out[aid] = by_coll[cid]
+    return out
 
 
 def _seen_keys(ads) -> tuple[set, set, set]:
@@ -70,6 +126,19 @@ def _missing(ours: list[dict], ads) -> tuple[dict, list]:
     return confirmed, missing
 
 
+def _refresh_media(db, ours: list[dict], ads, stats: dict) -> int:
+    """Write Meta's fresh media links back; never lets the check fail."""
+    if not hasattr(db, "refresh_ad_media"):
+        return 0
+    try:
+        fixed = db.refresh_ad_media(fresh_media(ours, ads))
+    except Exception:  # noqa: BLE001 - repair is a bonus, the status check must go on
+        logger.exception("media refresh failed")
+        return 0
+    stats["media_fixed"] = stats.get("media_fixed", 0) + fixed
+    return fixed
+
+
 def run(db, *, progress: Callable[[str], None], should_stop: Callable[[], bool],
         proxy: Optional[str] = None, start_batch: int = 1,
         on_checkpoint: Optional[Callable[[int], None]] = None,
@@ -89,7 +158,8 @@ def run(db, *, progress: Callable[[str], None], should_stop: Callable[[], bool],
     pages never checked. ``stats["after"]`` is the last page done.
     """
     stats = stats if stats is not None else {}
-    for k in ("pages", "batches", "requests", "confirmed", "stopped", "new", "skipped_batches"):
+    for k in ("pages", "batches", "requests", "confirmed", "stopped", "new", "skipped_batches",
+              "media_fixed"):
         stats.setdefault(k, 0)
     if not (proxy or "").strip():
         msg = "\u0644\u0627 \u064a\u0648\u062c\u062f \u0628\u0631\u0648\u0643\u0633\u064a \u0645\u0636\u0628\u0648\u0637 \u2014 \u0627\u0644\u0633\u062d\u0628 \u0645\u0646 IP \u0627\u0644\u0633\u064a\u0631\u0641\u0631 \u0645\u0639\u0637\u0651\u0644. \u0623\u0636\u0641 \u0627\u0644\u0628\u0631\u0648\u0643\u0633\u064a \u0641\u064a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a."
@@ -180,6 +250,7 @@ def run(db, *, progress: Callable[[str], None], should_stop: Callable[[], bool],
         if len(ours) >= SUSPICIOUS_MIN_ADS and len(missing) > SUSPICIOUS_RATIO * len(ours):
             stats["skipped_batches"] += 1
             progress(f"⚠️ الدفعة {idx}: {len(missing)}/{len(ours)} اختفت دفعة واحدة — نتيجة مشبوهة، لم تُطبّق.")
+            _refresh_media(db, ours, ads, stats)
             db.apply_status_check(confirmed, [])
             stats["confirmed"] += len(confirmed)
             passed(idx, batch)
@@ -198,6 +269,7 @@ def run(db, *, progress: Callable[[str], None], should_stop: Callable[[], bool],
                 stopped = missing2
             ads = ads + ads2
 
+        fixed = _refresh_media(db, ours, ads, stats)
         db.apply_status_check(confirmed, stopped)
         stats["confirmed"] += len(confirmed)
         stats["stopped"] += len(stopped)
@@ -220,7 +292,8 @@ def run(db, *, progress: Callable[[str], None], should_stop: Callable[[], bool],
         if counts:
             canary = sorted(counts, key=counts.get, reverse=True)[:2]
 
-        progress(f"✅ دفعة {idx + done_batches}/{n_batches}: {len(confirmed)} مؤكد نشط، {len(stopped)} توقف"
+        media_note = f"، {fixed} رابط صورة/فيديو جُدّد" if fixed else ""
+        progress(f"✅ دفعة {idx + done_batches}/{n_batches}: {len(confirmed)} مؤكد نشط، {len(stopped)} توقف{media_note}"
                  f" — المجموع: {stats['confirmed']} نشط، {stats['stopped']} متوقف، {stats['requests']} طلب.")
         passed(idx, batch)
         sleep(BATCH_PAUSE_SEC)
