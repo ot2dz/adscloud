@@ -94,9 +94,9 @@ async function loadGlobalProducts() {
           </span>
         </td>
         <td class="px-5 text-center whitespace-nowrap">
-          <button onclick="openGroupModal('${escT(g.key || '')}', '${escT((p.page_name || '') + ' — ' + (g.count || 0) + ' إعلان')}', 'global')"
+          <button data-key="${escT(g.key || '')}" data-title="${escT((p.page_name || '') + ' — ' + (g.count || 0) + ' إعلان')}" onclick="openGroupModal(this.dataset.key, this.dataset.title, 'global')"
             class="text-xs px-2.5 py-1 rounded-lg bg-[#174ea6] hover:bg-[#123f87] text-white font-bold transition">عرض الإعلانات</button>
-          ${p.link_url ? `<a href="${escT(p.link_url)}" target="_blank" rel="noopener" class="text-xs text-blue-700 font-bold px-2">المنتج</a>` : ''}
+          ${safeUrl(p.link_url) ? `<a href="${safeUrl(p.link_url)}" target="_blank" rel="noopener" class="text-xs text-blue-700 font-bold px-2">المنتج</a>` : ''}
         </td>
       </tr>`;
   }).join('');

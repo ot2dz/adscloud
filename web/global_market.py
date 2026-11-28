@@ -17,7 +17,7 @@ from flask import Blueprint, g, jsonify, request, send_file
 from db import db
 from pages import clean_domain, resolve_target_url
 from scrape_manager import job_wakeup, manager
-from web.common import login_required, _scope_user_id
+from web.common import login_required, _scan_allowed, _scope_user_id, _target_allowed
 
 logger = logging.getLogger("web_app")
 
@@ -68,6 +68,8 @@ def api_add_global_target():
     if not dom or "." not in dom:
         return jsonify({"ok": False, "error": "دومين غير صالح"}), 400
     label = (cfg.get("label") or "").strip()[:120] or dom
+    if not _target_allowed(g.user):
+        return jsonify({"ok": False, "error": "وصلت للحد الأقصى من المنافسين"}), 429
     uid = int(g.user["id"])
     tid, created = db.add_user_target(
         int(uid), "domain", dom, label=label, country=GLOBAL_COUNTRY,
@@ -96,6 +98,8 @@ def api_scan_global_target(target_id):
     t, _uid = _access(target_id)
     if not t:
         return jsonify({"error": "target not found"}), 404
+    if not _scan_allowed(g.user):
+        return jsonify({"ok": False, "error": "وصلت لحد الفحوص في الساعة. حاول لاحقاً."}), 429
     job_id = _queue_scan(t, "manual_global")
     if job_id is None:
         return jsonify({"ok": True, "already_queued": True})
@@ -118,6 +122,10 @@ def api_global_target_activity(target_id):
 def api_scan_all_global():
     count = 0
     for t in db.list_competitors(user_id=_scope_user_id(), market=GLOBAL_MARKET):
+        if db.has_open_job(t["id"]):
+            continue
+        if not _scan_allowed(g.user):
+            break
         if _queue_scan(t, "manual_global_all") is not None:
             count += 1
     return jsonify({"ok": True, "enqueued": count})

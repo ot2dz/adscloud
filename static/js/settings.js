@@ -55,14 +55,23 @@ function settingsBadges(s, ai) {
   const auto = [on('schedule_enabled', 'false'), on('month_rescan_enabled', 'true'), on('status_check_enabled', 'true'),
                 on('page_expand_enabled', 'true')].filter(Boolean).length;
   settingsBadge('auto', auto === 4 ? 'ok' : auto ? 'warn' : 'off', `${auto} من 4 مهام مفعّلة`);
-  const proxy = !!(s.meta_ads_proxy || s.env_meta_ads_proxy);
+  const proxy = !!(s.has_meta_ads_proxy || s.env_meta_ads_proxy);
   settingsBadge('proxy', proxy ? 'ok' : 'warn', proxy ? 'يوجد بروكسي' : 'السحب بدون بروكسي');
   if (ai) settingsBadge('ai', ai.key_unreadable ? 'bad' : ai.key_set ? 'ok' : 'off',
     ai.key_unreadable ? 'المفتاح لا يُقرأ — أدخله من جديد' : ai.key_set ? 'المفتاح محفوظ' : 'لا يوجد مفتاح');
-  const tg = on('notify_enabled', 'false') && s.telegram_token && s.telegram_chat_id;
+  const tg = on('notify_enabled', 'false') && s.has_telegram_token && s.telegram_chat_id;
   settingsBadge('alerts', tg ? 'ok' : 'off', tg ? 'التنبيهات تعمل' : 'التنبيهات معطّلة');
   const open = on('registration_open', 'false');
   settingsBadge('accounts', open ? 'warn' : 'ok', open ? 'التسجيل الذاتي مفتوح' : 'التسجيل مغلق');
+}
+
+// Saved secrets never come back from the server: empty keeps, "-" erases.
+function settingsSecret(id, saved) {
+  const el = document.getElementById(id);
+  el.value = '';
+  el.dataset.saved = saved ? '1' : '';
+  if (el.dataset.hint === undefined) el.dataset.hint = el.placeholder || '';
+  el.placeholder = saved ? '•••••• محفوظ — اتركه فارغاً للإبقاء، أو اكتب - للمسح' : el.dataset.hint;
 }
 
 async function loadSettings() {
@@ -87,8 +96,8 @@ async function loadSettings() {
   document.getElementById('cfg-status-check').checked = (s.status_check_enabled || 'true') === 'true';
   document.getElementById('cfg-status-check-hour').value = s.status_check_hour || 3;
   document.getElementById('cfg-status-check-interval').value = s.status_check_interval_days || 1;
-  document.getElementById('cfg-status-check-proxy').value = s.status_check_proxy || '';
-  document.getElementById('cfg-status-check-rotate-url').value = s.status_check_rotate_url || '';
+  settingsSecret('cfg-status-check-proxy', s.has_status_check_proxy);
+  settingsSecret('cfg-status-check-rotate-url', s.has_status_check_rotate_url);
   document.getElementById('cfg-status-check-fallback').checked = (s.status_check_fallback || 'true') === 'true';
   document.getElementById('status-check-summary').innerText = statusCheckSummary(s.status_check_summary);
   document.getElementById('month-rescan-last').innerText = s.month_rescan_last ? `(آخر تشغيل: ${s.month_rescan_last})` : '';
@@ -100,9 +109,9 @@ async function loadSettings() {
   document.getElementById('cfg-page-expand-cod').checked = (s.page_expand_cod_only || 'true') === 'true';
   loadPageExpandStatus();
   document.getElementById('cfg-notify-enabled').checked = s.notify_enabled === 'true';
-  document.getElementById('cfg-tg-token').value = s.telegram_token || '';
+  settingsSecret('cfg-tg-token', s.has_telegram_token);
   document.getElementById('cfg-tg-chat').value = s.telegram_chat_id || '';
-  document.getElementById('cfg-proxy').value = s.meta_ads_proxy || '';
+  settingsSecret('cfg-proxy', s.has_meta_ads_proxy);
   const blockedEl = document.getElementById('cfg-blocked');
   if (blockedEl) blockedEl.value = s.blocked_domains || '';
   const envEl = document.getElementById('cfg-proxy-env');
@@ -262,7 +271,7 @@ async function testTelegram() {
   const resEl = document.getElementById('tg-test-result');
   const btn = document.getElementById('btn-tg-test');
 
-  if (!token || !chat) {
+  if ((!token && !document.getElementById('cfg-tg-token').dataset.saved) || !chat) {
     alert('الرجاء إدخال كل من Bot Token و Chat ID أولاً.');
     return;
   }

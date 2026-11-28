@@ -895,19 +895,19 @@ class Database:
         # password in the repository). Without ADMIN_PASSWORD no admin is seeded.
         try:
             from werkzeug.security import generate_password_hash
-            admin_email = (os.environ.get("ADMIN_EMAIL") or "must2dz@gmail.com").strip().lower()
+            admin_email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
             admin_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
             p = "%s" if self.is_postgres else "?"
             cur.execute(f"SELECT id FROM users WHERE email = {p}", (admin_email,))
             existing_admin = cur.fetchone()
-            if not existing_admin and admin_password:
+            if admin_email and not existing_admin and admin_password:
                 hashed = generate_password_hash(admin_password)
                 now_str = datetime.now(timezone.utc).isoformat()
                 cur.execute(
                     f"INSERT INTO users (email, password_hash, role, is_active, created_at) VALUES ({p},{p},'admin',1,{p})",
                     (admin_email, hashed, now_str)
                 )
-            elif existing_admin:
+            elif admin_email and existing_admin:
                 cur.execute(f"UPDATE users SET role='admin', is_active=1 WHERE email={p}", (admin_email,))
         except Exception as admin_err:
             logger.warning("Admin auto-seed notice: %s", admin_err)
@@ -4230,11 +4230,33 @@ class Database:
     def count_failed_attempts(self, kind: str, minutes: int, email: str = "", ip: str = "") -> int:
         p = self._ph()
         cut = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
-        col, val = ("email", email) if email else ("ip", ip)
+        where, vals = "", []
+        for col, val in (("email", email), ("ip", ip)):
+            if val:
+                where += f" AND {col}={p}"
+                vals.append(val)
+        if not vals:
+            return 0
         row = self._query_one(
-            f"SELECT COUNT(*) AS c FROM auth_attempts WHERE kind={p} AND success=0 AND {col}={p} AND created_at > {p}",
-            (kind, val, cut))
+            f"SELECT COUNT(*) AS c FROM auth_attempts WHERE kind={p} AND success=0{where} AND created_at > {p}",
+            (kind, *vals, cut))
         return int(row["c"]) if row else 0
+
+    def has_login_from(self, kind: str, email: str, ip: str) -> bool:
+        p = self._ph()
+        return self._query_one(f"SELECT 1 AS x FROM auth_attempts WHERE kind={p} AND success=1 AND email={p} "
+                               f"AND ip={p} LIMIT 1", (kind, email, ip)) is not None
+
+    def count_user_targets(self, user_id: int) -> int:
+        row = self._query_one(f"SELECT COUNT(*) AS c FROM user_targets WHERE user_id={self._ph()}", (int(user_id),))
+        return int(row["c"]) if row else 0
+
+    def ad_exists(self, ad_id) -> bool:
+        return self._query_one(f"SELECT 1 AS x FROM meta_ads WHERE ad_id={self._ph()}", (str(ad_id),)) is not None
+
+    def tracked_page_exists(self, page_id) -> bool:
+        return self._query_one(f"SELECT 1 AS x FROM tracked_pages WHERE page_id={self._ph()}",
+                               (str(page_id),)) is not None
 
     def count_attempts(self, kind: str, minutes: int, ip: str) -> int:
         p = self._ph()

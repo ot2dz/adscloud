@@ -17,7 +17,7 @@ def _start_session(user: dict) -> None:
     session.permanent = True
     session["sid"] = db.create_session(
         int(user["id"]), days=SESSION_DAYS,
-        ip=request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip(),
+        ip=_client_ip(),
         user_agent=request.headers.get("User-Agent", ""))
     session["user_id"] = int(user["id"])
     session["user_email"] = user["email"]
@@ -32,8 +32,9 @@ def _int_arg(name: str, default: int) -> int:
 
 
 def _client_ip() -> str:
-    """Client address (first X-Forwarded-For hop behind the Coolify proxy)."""
-    return (request.headers.get("X-Forwarded-For", "") or request.remote_addr or "").split(",")[0].strip()[:64]
+    """Client address: the LAST X-Forwarded-For hop, the one our own proxy
+    added (earlier hops are whatever the client chose to send)."""
+    return (request.headers.get("X-Forwarded-For", "") or request.remote_addr or "").split(",")[-1].strip()[:64]
 
 
 def _audit(event: str, detail: str = "", user: Optional[dict] = None, email: str = "") -> None:
@@ -45,6 +46,9 @@ def _audit(event: str, detail: str = "", user: Optional[dict] = None, email: str
 # Brute-force limits (failed logins in a sliding window).
 LOGIN_MAX_PER_EMAIL = int(os.environ.get("LOGIN_MAX_PER_EMAIL", "5") or 5)
 LOGIN_MAX_PER_IP = int(os.environ.get("LOGIN_MAX_PER_IP", "20") or 20)
+LOGIN_MAX_TOTAL = int(os.environ.get("LOGIN_MAX_TOTAL", "30") or 30)
+SCANS_PER_HOUR = int(os.environ.get("SCANS_PER_HOUR", "30") or 30)
+MAX_TARGETS_PER_USER = int(os.environ.get("MAX_TARGETS_PER_USER", "100") or 100)
 LOGIN_WINDOW_MIN = int(os.environ.get("LOGIN_WINDOW_MIN", "15") or 15)
 REGISTER_MAX_PER_IP_HOUR = 5
 MIN_PASSWORD_LEN = 10
@@ -52,8 +56,35 @@ MIN_PASSWORD_LEN = 10
 
 def _login_blocked(email: str) -> bool:
     ip = _client_ip()
-    return (db.count_failed_attempts("login", LOGIN_WINDOW_MIN, email=email) >= LOGIN_MAX_PER_EMAIL
-            or db.count_failed_attempts("login", LOGIN_WINDOW_MIN, ip=ip) >= LOGIN_MAX_PER_IP)
+    if db.count_failed_attempts("login", LOGIN_WINDOW_MIN, ip=ip) >= LOGIN_MAX_PER_IP:
+        return True
+    # Per address, so a stranger cannot lock the owner out by failing on purpose.
+    if db.count_failed_attempts("login", LOGIN_WINDOW_MIN, email=email, ip=ip) >= LOGIN_MAX_PER_EMAIL:
+        return True
+    # Guessing spread over many addresses: only addresses this account already
+    # signed in from may still try.
+    return (db.count_failed_attempts("login", LOGIN_WINDOW_MIN, email=email) >= LOGIN_MAX_TOTAL
+            and not db.has_login_from("login", email, ip))
+
+
+def _is_admin_user(user) -> bool:
+    return bool(user) and user.get("role") == "admin"
+
+
+def _scan_allowed(user) -> bool:
+    """Count one manual scan; False when a non-admin used up the hourly quota."""
+    if _is_admin_user(user):
+        return True
+    key = f"user:{int(user['id'])}"
+    if db.count_failed_attempts("scan", 60, email=key) >= SCANS_PER_HOUR:
+        return False
+    db.record_auth_attempt("scan", key, _client_ip(), False)
+    return True
+
+
+def _target_allowed(user) -> bool:
+    """False when a non-admin already follows the maximum number of competitors."""
+    return _is_admin_user(user) or db.count_user_targets(int(user["id"])) < MAX_TARGETS_PER_USER
 
 
 def _check_credentials(email: str, password: str):

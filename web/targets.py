@@ -23,7 +23,7 @@ from background import _queue_month_scrape, _queue_status_check
 from web.common import (
     SESSION_DAYS, _start_session, _int_arg, _client_ip, _audit,
     _login_blocked, _check_credentials, _registration_open,
-    login_required, admin_required, _scope_user_id,
+    login_required, admin_required, _scope_user_id, _scan_allowed, _target_allowed,
     LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, LOGIN_WINDOW_MIN,
     REGISTER_MAX_PER_IP_HOUR, MIN_PASSWORD_LEN,
 )
@@ -87,12 +87,17 @@ def api_add_target():
     if len(raw) > 500 or len(label) > 120:
         return jsonify({"ok": False, "error": "القيمة طويلة جداً"}), 400
 
+    if not _target_allowed(g.user):
+        return jsonify({"ok": False, "error": "وصلت للحد الأقصى من المنافسين"}), 429
+
     if typ == "page":
         pid = extract_page_id(raw) or raw
         target_val = pid
         if not label:
             label = f"صفحة {pid}"
-        db.upsert_tracked_page(page_id=pid, page_name=label, country=country, source="dashboard")
+        # A page others already follow keeps its name.
+        keep = g.user.get("role") != "admin" and db.tracked_page_exists(pid)
+        db.upsert_tracked_page(page_id=pid, page_name="" if keep else label, country=country, source="dashboard")
     elif typ == "domain":
         dom = clean_domain(raw)
         target_val = dom
@@ -109,7 +114,8 @@ def api_add_target():
     if not created:
         return jsonify({"ok": False, "error": "هذا المنافس موجود في قائمتك بالفعل"}), 400
     # First scan right away so the competitor's ads show up without waiting.
-    _queue_target_scan(db.get_target(tid), "new_competitor")
+    if _scan_allowed(g.user):
+        _queue_target_scan(db.get_target(tid), "new_competitor")
     return jsonify({"ok": True, "target_id": tid})
 
 
@@ -143,6 +149,8 @@ def api_scan_target(target_id):
     t, _uid = _competitor_access(target_id)
     if not t:
         return jsonify({"error": "target not found"}), 404
+    if not _scan_allowed(g.user):
+        return jsonify({"ok": False, "error": "وصلت لحد الفحوص في الساعة. حاول لاحقاً."}), 429
     job_id = _queue_target_scan(t, "manual_target")
     if job_id is None:
         return jsonify({"ok": True, "already_queued": True})
@@ -167,7 +175,11 @@ def api_scan_all_targets():
     """Scan every enabled competitor of the current user (all of them for an admin)."""
     count = 0
     for t in db.list_competitors(user_id=_scope_user_id()):
-        if t.get("enabled") and _queue_target_scan(t, "manual_all") is not None:
+        if not t.get("enabled") or db.has_open_job(t["id"]):
+            continue
+        if not _scan_allowed(g.user):
+            break
+        if _queue_target_scan(t, "manual_all") is not None:
             count += 1
     return jsonify({"ok": True, "enqueued": count})
 

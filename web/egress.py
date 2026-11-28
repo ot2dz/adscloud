@@ -18,7 +18,7 @@ import time
 from flask import Blueprint, jsonify
 
 from scrape_manager import _proxy_setting, _status_egress
-from web.common import login_required
+from web.common import admin_required
 
 import ip_rotator
 
@@ -72,7 +72,7 @@ def _status_check_egress() -> "dict | None":
 
 
 @bp.route("/api/egress-ip/rotate", methods=["POST"])
-@login_required
+@admin_required
 def api_egress_rotate():
     """Manual rotation from the header button."""
     _CACHE["data"] = None
@@ -87,7 +87,7 @@ def api_egress_rotate():
 
 
 @bp.route("/api/egress-ip", methods=["GET"])
-@login_required
+@admin_required
 def api_egress_ip():
     now = time.time()
     if _CACHE["data"] and (now - _CACHE["ts"]) < _CACHE_TTL:

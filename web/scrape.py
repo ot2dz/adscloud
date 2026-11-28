@@ -198,7 +198,11 @@ def api_status():
         log = cs.get("log") or []
         check = {"job_id": cs.get("job_id"), "query": cs.get("query"), "last": log[-1] if log else "",
                  "line": check_manager.check_line}
-    return jsonify({**manager.state, "check": check, "scrape_enabled": SCRAPE_ENABLED, "db": db.get_stats()})
+    state = dict(manager.state)
+    if g.user.get("role") != "admin":  # log lines name proxies and exit IPs
+        state.update(log=[], error="")
+        check = check and {"query": check.get("query"), "last": "", "line": "", "job_id": check.get("job_id")}
+    return jsonify({**state, "check": check, "scrape_enabled": SCRAPE_ENABLED, "db": db.get_stats()})
 
 
 @bp.route("/api/stream")

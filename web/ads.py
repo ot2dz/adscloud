@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import secrets
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -123,62 +124,89 @@ def api_ads_group():
     return jsonify({"ads": db.attach_prices(ads)})
 
 
+# Few request threads exist: videos may never take all of them.
+_VIDEO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("VIDEO_STREAMS", "4") or 4))
+_VIDEO_TYPES = ("video/", "image/", "audio/")
+
+
+def _video_url_ok(raw: str) -> bool:
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(raw)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return False
+    return (parts.scheme == "https" and port in (None, 443) and not parts.username
+            and (host == "fbcdn.net" or host.endswith(".fbcdn.net")))
+
+
 @bp.route("/api/video")
+@login_required
 def api_video():
     """Stream a Facebook video through our own origin (signed fbcdn URLs expire
-    / are blocked cross-origin by some browsers). Only Meta CDN hosts are
-    allowed, so this cannot be used as an open proxy.
-
-    No login is required (media elements / plain fetch may omit cookies); the
-    fbcdn allow-list plus a same-origin Referer check keep it from being abused
-    by other sites."""
-    from urllib.parse import urlsplit
-    ref = request.headers.get("Referer") or request.headers.get("Origin") or ""
-    if ref:
-        ref_host = (urlsplit(ref).hostname or "").lower()
-        own_host = (request.host or "").split(":")[0].lower()
-        if ref_host and ref_host not in (own_host, "ads.botdz.com", "127.0.0.1", "localhost"):
-            return jsonify({"error": "forbidden"}), 403
-
+    / are blocked cross-origin by some browsers). Only Meta's media CDN is
+    reachable, redirects are not followed, and only media types are returned."""
     raw = (request.args.get("u") or "").strip()
     if not raw:
         return jsonify({"error": "u required"}), 400
-    parts = urlsplit(raw)
-    host = (parts.hostname or "").lower()
-    allowed = host.endswith(".fbcdn.net") or host == "fbcdn.net" or host.endswith(".facebook.com")
-    if parts.scheme not in ("http", "https") or not allowed:
+    if not _video_url_ok(raw):
         return jsonify({"error": "host not allowed"}), 400
+    if not _VIDEO_SLOTS.acquire(blocking=False):
+        return jsonify({"error": "too many videos"}), 503, {"Retry-After": "3"}
 
     from curl_cffi import requests as creq
     up_headers = {}
     rng = request.headers.get("Range")
     if rng:
         up_headers["Range"] = rng
+    upstream = None
+    handed_over = False
     try:
         upstream = creq.get(raw, impersonate="chrome", timeout=90, stream=True,
-                            headers=up_headers, allow_redirects=True)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("video proxy failed: %s", exc)
-        return jsonify({"error": "upstream unavailable"}), 502
-    if upstream.status_code not in (200, 206):
-        upstream.close()
-        return jsonify({"error": f"upstream {upstream.status_code}"}), 502
+                            headers=up_headers, allow_redirects=False)
+        if upstream.status_code not in (200, 206):
+            return jsonify({"error": f"upstream {upstream.status_code}"}), 502
+        ctype = (upstream.headers.get("Content-Type") or "video/mp4").split(";")[0].strip().lower()
+        if ctype == "application/octet-stream":
+            ctype = "video/mp4"
+        if not ctype.startswith(_VIDEO_TYPES) or "svg" in ctype:
+            return jsonify({"error": "not a media file"}), 502
 
-    def gen():
-        try:
+        def gen():
             for chunk in upstream.iter_content(65536):
                 if chunk:
                     yield chunk
-        finally:
-            upstream.close()
 
-    resp = Response(gen(), status=upstream.status_code, direct_passthrough=True)
-    resp.headers["Content-Type"] = upstream.headers.get("Content-Type", "video/mp4")
-    for h in ("Content-Length", "Accept-Ranges", "Content-Range"):
-        if upstream.headers.get(h):
-            resp.headers[h] = upstream.headers[h]
-    resp.headers["Cache-Control"] = "private, max-age=1800"
-    return resp
+        # No direct_passthrough: it would skip call_on_close and leak the slot.
+        resp = Response(gen(), status=upstream.status_code)
+        resp.headers["Content-Type"] = ctype
+        for h in ("Content-Length", "Accept-Ranges", "Content-Range"):
+            if upstream.headers.get(h):
+                resp.headers[h] = upstream.headers[h]
+        resp.headers["Cache-Control"] = "private, max-age=1800"
+
+        # call_on_close runs even when the body is never read (HEAD, aborts).
+        closed = threading.Event()
+
+        def release():
+            if not closed.is_set():
+                closed.set()
+                try:
+                    upstream.close()
+                finally:
+                    _VIDEO_SLOTS.release()
+
+        resp.call_on_close(release)
+        handed_over = True
+        return resp
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("video proxy failed: %s", exc)
+        return jsonify({"error": "upstream unavailable"}), 502
+    finally:
+        if not handed_over:
+            if upstream is not None:
+                upstream.close()
+            _VIDEO_SLOTS.release()
 
 
 @bp.route("/api/diagnose")

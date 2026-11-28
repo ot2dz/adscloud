@@ -306,7 +306,7 @@ function entityBadges(a) {
       ? `<a href="${pageAdsUrl(a.page_id)}" target="_blank" rel="noopener" title="كل إعلانات هذه الصفحة على فيسبوك" class="px-2 py-0.5 rounded-lg border font-bold ${sizeTone(a.page_total_ads)}">📄 <span class="num">${a.page_total_ads}</span> إعلان نشط للصفحة</a>`
       : `<span class="px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 font-semibold" title="سيُحسب تلقائياً عند توقف السحب">📄 ⏳ عدّ إعلانات الصفحة…</span>`);
     if (typeof isAdmin === 'function' && isAdmin()) {
-      parts.push(`<button type="button" onclick="event.stopPropagation(); pullPageAds('${escT(String(a.page_id))}', this)" title="اسحب كل إعلانات هذه الصفحة النشطة إلى البنك" class="px-2 py-0.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100">📥 اسحب كل إعلاناتها</button>`);
+      parts.push(`<button type="button" data-page="${escT(String(a.page_id))}" onclick="event.stopPropagation(); pullPageAds(this.dataset.page, this)" title="اسحب كل إعلانات هذه الصفحة النشطة إلى البنك" class="px-2 py-0.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100">📥 اسحب كل إعلاناتها</button>`);
     }
   }
   if (a.store_domain) {
@@ -476,9 +476,9 @@ function openAdDetails(adId) {
     ${h ? '<div class="mb-2 flex flex-wrap gap-2 items-center"><span class="text-xs font-black px-3 py-1 rounded-full ' + (h.label === 'strong' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : (h.label === 'medium' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-rose-50 text-rose-700 border border-rose-200')) + '">\u0642\u0648\u0629 \u0627\u0644\u0645\u0646\u062a\u062c: ' + h.score + '/100</span>' + (h.confirmed ? '<span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">\u0645\u0624\u0643\u062f \u0628\u0643\u0644\u0645\u062a\u064a\u0646+</span>' : '') + '</div>' : ''}
     ${media}
     <div class="flex flex-wrap gap-2">
-      <button onclick="searchAdOnGoogle('${a.ad_id}')" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" title="site:facebook.com &quot;نص الإعلان&quot; &quot;اسم الصفحة&quot;">🔎 ابحث عن المنشور في جوجل</button>
-      <button onclick="searchAdOnBing('${a.ad_id}')" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">🅱️ Bing</button>
-      <button onclick="copyAdGoogleQuery('${a.ad_id}')" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-slate-700 text-xs font-bold hover:bg-slate-50">📋 نسخ الاستعلام</button>
+      <button data-id="${escT(a.ad_id)}" onclick="searchAdOnGoogle(this.dataset.id)" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" title="site:facebook.com &quot;نص الإعلان&quot; &quot;اسم الصفحة&quot;">🔎 ابحث عن المنشور في جوجل</button>
+      <button data-id="${escT(a.ad_id)}" onclick="searchAdOnBing(this.dataset.id)" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">🅱️ Bing</button>
+      <button data-id="${escT(a.ad_id)}" onclick="copyAdGoogleQuery(this.dataset.id)" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-slate-700 text-xs font-bold hover:bg-slate-50">📋 نسخ الاستعلام</button>
       <a href="https://www.facebook.com/ads/library/?id=${encodeURIComponent(a.ad_id)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700">🕵️ فتح في مكتبة الإعلانات</a>
       ${a.link_url ? `<a href="${safeUrl(a.link_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">🔗 فتح المتجر/الرابط</a>` : ''}
       ${pageLink ? `<a href="${pageLink}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">📄 إعلانات الصفحة</a>` : ''}
@@ -753,7 +753,7 @@ function adCardHtml(raw, opts = {}) {
         </div>` : ''}
 
         <div class="mt-auto pt-1.5 flex items-center gap-2 relative">
-          <button type="button" onclick="openAdDetails('${a.ad_id}')"
+          <button type="button" data-id="${a.ad_id}" onclick="openAdDetails(this.dataset.id)"
             class="flex-1 h-10 rounded-xl bg-[#174EA6] hover:bg-[#123E85] text-white font-bold text-xs transition">تفاصيل الإعلان</button>
           ${winStarHtml(raw, iconBtn)}
           <button type="button" onclick="toggleAdMenu(event, '${menuId}')" class="${iconBtn} text-base font-bold" title="خيارات إضافية">⋯</button>

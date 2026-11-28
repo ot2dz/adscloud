@@ -148,7 +148,7 @@ function trackedSparkline(snaps){
   return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-10 mt-1"><polyline fill="none" stroke="#2563eb" stroke-width="2" points="${pts}"/></svg>`;
 }
 function pageAdsUrl(pid){
-  return `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&is_targeted_country=false&media_type=all&search_type=page&sort_data[mode]=total_impressions&sort_data[direction]=desc&view_all_page_id=${pid}`;
+  return `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&is_targeted_country=false&media_type=all&search_type=page&sort_data[mode]=total_impressions&sort_data[direction]=desc&view_all_page_id=${encodeURIComponent(pid)}`;
 }
 async function toggleSnapshots(pid){
   const box = document.getElementById('snap-'+pid);

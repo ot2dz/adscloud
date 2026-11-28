@@ -21,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 from urllib.parse import urlsplit
 
+import url_guard
+
 _CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_TTL = 6 * 3600
 _LOCK = threading.Lock()
@@ -146,7 +148,7 @@ def _get(url: str, timeout: float) -> _Resp:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
                                                "Accept": "text/html,application/json;q=0.9"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with url_guard.open_public(req, timeout) as r:
             raw = r.read(MAX_BYTES)
             charset = r.headers.get_content_charset() or "utf-8"
             return _Resp(r.status, raw.decode(charset, "replace"))
@@ -193,7 +195,8 @@ def fetch_price(url: str, timeout: float = 12) -> dict:
                 v, how = extract_price(body)
                 out.update(price=v, how=how, status="ok" if v else "not_found")
     except Exception as e:  # network errors, timeouts
-        out.update(status="error", detail=str(e)[:160])
+        blocked = isinstance(getattr(e, "reason", e), url_guard.BlockedAddress)
+        out.update(status="error", detail="address not allowed" if blocked else type(e).__name__)
     if out["status"] in ("ok", "not_found"):
         with _LOCK:
             _CACHE[url] = (time.time(), out)

@@ -392,7 +392,7 @@ async function loadStats() {
   document.getElementById('db-backend').innerText = s.backend;
 }
 
-function escT(s){ return String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function escT(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // ── Tab switcher ──
 function showTab(t) {
   if (t === 'tracked') t = 'targets';  // old tab merged into competitors
@@ -460,7 +460,7 @@ function showTab(t) {
   async function load() {
     try {
       const r = await fetch('/api/egress-ip', { credentials: 'same-origin' });
-      if (!r.ok) { badge.classList.add('hidden'); return; }
+      if (!r.ok) { badge.classList.add('hidden'); paintCheck(null); return; }
       paint(await r.json());
     } catch (_e) { badge.classList.add('hidden'); }
   }

@@ -198,8 +198,8 @@ app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_REQUEST_MB", "10") or
 
 _CSP = "; ".join([
     "default-src 'self'",
-    # inline handlers + Tailwind's CDN build are still used by the dashboard
-    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com",
+    # inline handlers + the self-hosted Tailwind build are still used by the dashboard
+    "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: https:",

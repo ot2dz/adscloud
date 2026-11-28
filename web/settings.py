@@ -36,6 +36,17 @@ bp = Blueprint("settings", __name__)
 bp = Blueprint("settings", __name__)
 
 
+# Never sent back to the page: an empty field keeps the saved value, "-" erases it.
+SECRET_KEYS = ("telegram_token", "notify_webhook", "meta_ads_proxy",
+               "status_check_proxy", "status_check_rotate_url")
+
+
+def _set_secret(key: str, value) -> None:
+    v = str(value or "").strip()
+    if v:
+        db.set_setting(key, "" if v == "-" else v)
+
+
 @bp.route("/api/settings", methods=["GET"])
 @admin_required
 def api_get_settings():
@@ -45,10 +56,8 @@ def api_get_settings():
         "interval_hours": s.get("interval_hours", "12"),
         "last_scheduled_at": s.get("last_scheduled_at", ""),
         "notify_enabled": s.get("notify_enabled", "false"),
-        "telegram_token": s.get("telegram_token", ""),
-        "has_telegram_token": bool(s.get("telegram_token")),
+        **{"has_" + k: bool(s.get(k)) for k in SECRET_KEYS},
         "telegram_chat_id": s.get("telegram_chat_id", ""),
-        "notify_webhook": s.get("notify_webhook", ""),
         "entity_stats_enabled": s.get("entity_stats_enabled", "true"),
         "page_expand_enabled": s.get("page_expand_enabled", "true"),
         "page_expand_daily": s.get("page_expand_daily", "300"),
@@ -57,8 +66,6 @@ def api_get_settings():
         "page_expand_cod_only": s.get("page_expand_cod_only", "true"),
         "registration_open": s.get("registration_open", "false"),
         "extension_registration_open": s.get("extension_registration_open", "true"),
-        "meta_ads_proxy": s.get("meta_ads_proxy", ""),
-        "has_meta_ads_proxy": bool(s.get("meta_ads_proxy")),
         "env_meta_ads_proxy": bool(os.environ.get("META_ADS_PROXY")),
         "blocked_domains": s.get("blocked_domains", ""),
         "cta_filter_enabled": s.get("cta_filter_enabled", "true"),
@@ -70,8 +77,6 @@ def api_get_settings():
         "status_check_enabled": s.get("status_check_enabled", "true"),
         "status_check_hour": s.get("status_check_hour", "3"),
         "status_check_interval_days": s.get("status_check_interval_days", "1"),
-        "status_check_proxy": s.get("status_check_proxy", ""),
-        "status_check_rotate_url": s.get("status_check_rotate_url", ""),
         "status_check_last": s.get("status_check_last", ""),
         "status_check_fallback": s.get("status_check_fallback", "true"),
         "status_check_summary": s.get("status_check_summary", ""),
@@ -88,12 +93,11 @@ def api_set_settings():
         db.set_setting("interval_hours", str(cfg["interval_hours"]))
     if "notify_enabled" in cfg:
         db.set_setting("notify_enabled", "true" if cfg["notify_enabled"] else "false")
-    if "telegram_token" in cfg:
-        db.set_setting("telegram_token", cfg["telegram_token"].strip())
+    for key in SECRET_KEYS:
+        if key in cfg:
+            _set_secret(key, cfg[key])
     if "telegram_chat_id" in cfg:
         db.set_setting("telegram_chat_id", str(cfg["telegram_chat_id"]).strip())
-    if "notify_webhook" in cfg:
-        db.set_setting("notify_webhook", cfg["notify_webhook"].strip())
     if "entity_stats_enabled" in cfg:
         db.set_setting("entity_stats_enabled", "true" if cfg["entity_stats_enabled"] else "false")
     if "page_expand_enabled" in cfg:
@@ -139,11 +143,6 @@ def api_set_settings():
                            str(max(1, min(30, int(cfg["status_check_interval_days"])))))
         except (TypeError, ValueError):
             pass
-    for key in ("status_check_proxy", "status_check_rotate_url"):
-        if key in cfg:
-            db.set_setting(key, str(cfg[key] or "").strip())
-    if "meta_ads_proxy" in cfg:
-        db.set_setting("meta_ads_proxy", str(cfg["meta_ads_proxy"] or "").strip())
     purged = None
     if "arabic_only" in cfg:
         db.set_setting("arabic_only", "true" if cfg["arabic_only"] else "false")
