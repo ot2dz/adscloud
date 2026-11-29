@@ -3838,6 +3838,68 @@ class Database:
                            "WHERE page_id IS NOT NULL AND page_id <> '' ORDER BY page_id")
         return [str(r["page_id"]) for r in rows]
 
+    def alert_competitors(self) -> list[dict]:
+        """Page and store competitors (Algerian market) that an active admin
+        follows and has not paused: the ones whose launches and stops go to
+        the admin's Telegram chat. Each has id, type, value and label."""
+        rows = self._query(
+            "SELECT t.id, t.type, t.target_value, MAX(COALESCE(NULLIF(ut.label, ''), t.label, '')) AS label "
+            "FROM targets t JOIN user_targets ut ON ut.target_id = t.id "
+            "JOIN users u ON u.id = ut.user_id "
+            "WHERE u.role = 'admin' AND u.is_active = 1 AND ut.enabled = 1 "
+            "AND t.type IN ('page', 'domain') AND (t.market IS NULL OR t.market = 'dz') "
+            "GROUP BY t.id, t.type, t.target_value ORDER BY t.id")
+        out = []
+        for r in rows:
+            val = str(r.get("target_value") or "").strip()
+            if r["type"] == "domain":
+                val = val.lower()
+            if val:
+                out.append({"id": int(r["id"]), "type": r["type"], "value": val,
+                            "label": str(r.get("label") or "") or val})
+        return out
+
+    def watched_pages(self) -> list[str]:
+        """Pages the 12-hour check follows: saved products' pages and the
+        admin's page competitors, so their stops and returns show up fast."""
+        pages = set(self.winning_pages())
+        pages.update(c["value"] for c in self.alert_competitors() if c["type"] == "page")
+        return sorted(pages)
+
+    def competitor_events_after(self, last_id: int, competitors: list[dict],
+                                limit: int = 5000) -> list[dict]:
+        """Events newer than ``last_id`` (oldest first) of these competitors'
+        pages or stores. Each event carries ``target_id`` of its competitor."""
+        pages = {c["value"]: c["id"] for c in competitors if c["type"] == "page"}
+        stores = {c["value"]: c["id"] for c in competitors if c["type"] == "domain"}
+        if not pages and not stores:
+            return []
+        p = self._ph()
+        conds, params = [], [int(last_id)]
+        if pages:
+            conds.append(f"page_id IN ({', '.join([p] * len(pages))})")
+            params += list(pages)
+        if stores:
+            conds.append(f"LOWER(store_domain) IN ({', '.join([p] * len(stores))})")
+            params += list(stores)
+        rows = self._query(
+            f"SELECT id, product_key, ad_id, page_id, event, event_at, detail, page_name, store_domain, "
+            f"link_url, body FROM ad_events WHERE id > {p} AND (market IS NULL OR market = 'dz') "
+            f"AND ({' OR '.join(conds)}) ORDER BY id LIMIT {int(limit)}", tuple(params))
+        for r in rows:
+            r["detail"] = _json_or_empty(r.get("detail"))
+            r["target_id"] = pages.get(str(r.get("page_id") or "")) or \
+                stores.get(str(r.get("store_domain") or "").lower())
+        return rows
+
+    def competitor_active_count(self, competitor: dict) -> int:
+        p = self._ph()
+        col = "page_id" if competitor["type"] == "page" else "LOWER(store_domain)"
+        row = self._query_one(
+            f"SELECT COUNT(*) AS c FROM meta_ads WHERE {col} = {p} AND is_active = 1 "
+            f"AND (market IS NULL OR market = 'dz')", (competitor["value"],))
+        return int((row or {}).get("c") or 0)
+
     def list_winning_products(self, user_id: Optional[int] = None) -> list[dict]:
         """Saved products with their live numbers (None = every user's)."""
         p = self._ph()

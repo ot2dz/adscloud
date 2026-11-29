@@ -89,7 +89,7 @@ def api_winning_events(wid: int):
 @bp.route("/api/winning/check", methods=["POST"])
 @admin_required
 def api_winning_check_now():
-    if not db.winning_pages():
+    if not db.watched_pages():
         return jsonify({"ok": False, "error": "لا توجد منتجات رابحة محفوظة بعد"}), 400
     if db.has_open_mode_job(WINNING_MODE):
         return jsonify({"ok": False, "error": "فحص المنتجات الرابحة قيد التنفيذ أو في الانتظار"}), 409

@@ -70,8 +70,9 @@ def _queue_winning_check(source: str):
 
 
 def _winning_check_due(settings: dict) -> bool:
-    """Every WINNING_CHECK_HOURS (default 12) while products are saved."""
-    if not db.winning_pages():
+    """Every WINNING_CHECK_HOURS (default 12) while products are saved or the
+    admin follows page competitors."""
+    if not db.watched_pages():
         return False
     last = (settings.get("winning_check_last") or "").strip()
     if last:
@@ -85,8 +86,9 @@ def _winning_check_due(settings: dict) -> bool:
 
 
 def winning_notify_loop() -> None:
-    """Telegram alerts for saved products, a couple of minutes after any
-    scan records a launch, stop or resume."""
+    """Telegram alerts for saved products and followed competitors, a couple
+    of minutes after any scan records a launch, stop or resume."""
+    import competitor_alerts
     import winning
     time.sleep(30)
     while True:
@@ -96,6 +98,12 @@ def winning_notify_loop() -> None:
                 logger.info("winning products: %s Telegram alert(s) sent", n)
         except Exception:
             logger.exception("winning notify failed")
+        try:
+            n = competitor_alerts.notify_new_events(db)
+            if n:
+                logger.info("competitors: %s Telegram alert(s) sent", n)
+        except Exception:
+            logger.exception("competitor notify failed")
         time.sleep(WINNING_NOTIFY_EVERY_SEC)
 
 

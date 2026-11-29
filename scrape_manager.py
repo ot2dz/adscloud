@@ -407,7 +407,7 @@ class ScrapeManager:
                         on_checkpoint=status_cp, on_new_ad=save_new, stats=st,
                         rotate_url=rotate_url, rotate_token=rotate_token,
                         sleep=lambda sec: _sleep_unless_stopped(sec, self.stop_event.is_set),
-                        pages=db.winning_pages() if winning else None, watch_returns=winning,
+                        pages=db.watched_pages() if winning else None, watch_returns=winning,
                         after=str(resume.get("after") or ""))
                 except status_check.Blocked as exc:
                     if self.stop_event.is_set():  # cut short on purpose, not a block
