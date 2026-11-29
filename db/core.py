@@ -2850,8 +2850,12 @@ class Database:
             tuple(params) + tuple(keys))
         # Representative: an active ad first, then the most recently launched.
         best: dict = {}
+        last_stop: dict = {}  # last day any ad of the product was seen running
         for r in rows:
             k = r["product_key"]
+            stop = str(r.get("stopped_at") or r.get("last_seen_active") or "")
+            if stop > last_stop.get(k, ""):
+                last_stop[k] = stop
             rank = (int(r.get("is_active") or 0), r.get("start_date") or "", r.get("collected_at") or "")
             if k not in best or rank > best[k][0]:
                 best[k] = (rank, r)
@@ -2870,6 +2874,7 @@ class Database:
                 "last_launch": g["last_launch"] or "",
                 "texts": int(g["texts"] or 0),
                 "max_days": int(g["max_days"] or 0),
+                "last_stopped": last_stop.get(g["product_key"], ""),
             }
             out.append(ad)
         # A product group can be found by several keywords: expose the union so

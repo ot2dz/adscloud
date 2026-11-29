@@ -736,6 +736,11 @@ function adCardHtml(raw, opts = {}) {
     const tone = g ? groupTone(g.count) : null;
     const days = Math.max(a.days_active || 1, g ? g.max_days : 0);
     const active = g ? g.active > 0 : a.is_active;
+    // Stopped: when it stopped (last day seen running) and how long it ran.
+    const stopDay = active ? '' : fmtDayAr(dzDay(g ? g.last_stopped : (raw.stopped_at || raw.last_seen_active)));
+    const statusText = active
+      ? `🟢 يعمل منذ ${days} ${days === 1 ? 'يوم' : 'أيام'}`
+      : `⏸ متوقف${stopDay ? ' منذ ' + stopDay : ''} · اشتغل ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
     const adFbUrl = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(raw.ad_id || '')}`;
     const previewImg = a.preview_image_url || '';
     const videoSrc = cardVideoSrc(raw);
@@ -766,7 +771,7 @@ function adCardHtml(raw, opts = {}) {
             <span class="w-14 h-14 rounded-full bg-black/55 group-hover:bg-black/75 text-white flex items-center justify-center text-2xl shadow-lg transition">▶</span>
           </button>` : ''}
         <span class="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold shadow-sm pointer-events-none ${active ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'}">
-          ${active ? 'نشط' : 'متوقف'} · ${days} يوم
+          ${statusText}
         </span>
         ${g ? `
           <button type="button" data-key="${escT(g.key)}" data-title="${escT((raw.page_name || '') + ' — ' + g.count + ' إعلان لنفس المنتج')}"
