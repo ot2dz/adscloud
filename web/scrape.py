@@ -259,7 +259,7 @@ def api_ingest():
     country = payload.get("country", DEFAULT_COUNTRY)
     stored = 0
     for ad in ads:
-        if isinstance(ad, dict) and db.save_ad(ad, query=query, country=country):
+        if isinstance(ad, dict) and db.save_ad(ad, query=query, country=country, found_via="ingest"):
             stored += 1
     logger.info("ingest: received=%s stored=%s query=%r", len(ads), stored, query)
     return jsonify({"ok": True, "received": len(ads), "stored": stored})
@@ -352,11 +352,17 @@ def api_worker_result():
     query = payload.get("query", "")
     country = payload.get("country", DEFAULT_COUNTRY)
 
+    import ad_source
+    try:
+        _found_via = ad_source.for_job(db.get_job(int(job_id))) if str(job_id or "").isdigit() else "ingest"
+    except Exception:  # noqa: BLE001
+        _found_via = "ingest"
     new_ads = []
     for ad in ads:
         if not isinstance(ad, dict):
             continue
-        if db.save_ad(ad, query=query, country=country):
+        if db.save_ad(ad, query=query, country=country, found_via=_found_via,
+                      found_job_id=job_id if str(job_id or "").isdigit() else None):
             new_ads.append(ad)
         manager.events.put({"type": "ad", "data": ad})
 

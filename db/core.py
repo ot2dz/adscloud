@@ -613,6 +613,9 @@ class Database:
             ("meta_ads", "hunter_score", "INTEGER"),
             # 'dz' (default Arabic bank) or 'global' (foreign market side tab).
             ("meta_ads", "market", "TEXT DEFAULT 'dz'"),
+            # Where the ad was first found (ad_source.py) and by which job.
+            ("meta_ads", "found_via", "TEXT"),
+            ("meta_ads", "found_job_id", "INTEGER"),
             ("keywords", "type", "TEXT DEFAULT 'keyword'"),
             ("keywords", "label", "TEXT DEFAULT ''"),
             ("targets", "country", "TEXT DEFAULT 'DZ'"),
@@ -917,6 +920,11 @@ class Database:
         except Exception as ev_err:  # noqa: BLE001
             logger.warning("ad_events backfill notice: %s", ev_err)
 
+        try:
+            self._backfill_found_via(cur, conn)
+        except Exception as fv_err:  # noqa: BLE001
+            logger.warning("found_via backfill notice: %s", fv_err)
+
         conn.commit()
         conn.close()
         try:
@@ -1085,6 +1093,29 @@ class Database:
         conn.commit()
         if launched or stopped:
             logger.info("ad_events backfilled: %s launched, %s stopped", launched, stopped)
+
+    def _backfill_found_via(self, cur, conn) -> None:
+        """Ads stored before ``found_via`` existed: the keyword tag written in
+        the same save as the ad (same timestamp) tells which scan found it.
+        No tag at that moment = found by a status check (it saves untagged)."""
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_meta_ads_found_via ON meta_ads (found_via)")
+        cur.execute(
+            "UPDATE meta_ads SET found_via = COALESCE(("
+            "SELECT CASE "
+            "WHEN k.keyword LIKE 'كل إعلانات السوق%' THEN 'market' "
+            "WHEN k.keyword LIKE '%توسيع الصفحات%' THEN 'expand' "
+            "WHEN k.keyword IN ('chrome_extension', 'sync_history') OR k.keyword LIKE 'page:%' THEN 'extension' "
+            "WHEN k.target_id IS NOT NULL THEN 'target' "
+            "ELSE 'search' END "
+            "FROM ad_keywords k WHERE k.ad_id = meta_ads.ad_id "
+            "AND k.first_seen <= meta_ads.first_seen "
+            "ORDER BY k.first_seen, k.keyword LIMIT 1), "
+            "'check') "
+            "WHERE found_via IS NULL")
+        n = cur.rowcount or 0
+        conn.commit()
+        if n:
+            logger.info("found_via backfilled for %s ads", n)
 
     def _target_event_scope(self, target: dict) -> tuple[str, list]:
         p = self._ph()
@@ -1569,8 +1600,12 @@ class Database:
         return len(updates)
 
     def save_ad(self, ad: dict[str, Any], query: str = "", country: str = "DZ",
-                target_id: Optional[int] = None, market: str = "dz") -> bool:
-        """Upsert an ad with lifecycle tracking. Returns True if the ad is NEW."""
+                target_id: Optional[int] = None, market: str = "dz",
+                found_via: str = "", found_job_id: Optional[int] = None) -> bool:
+        """Upsert an ad with lifecycle tracking. Returns True if the ad is NEW.
+
+        ``found_via`` / ``found_job_id`` (see ad_source.py) are written on the
+        first save only: they say which scan brought the ad in."""
         p = self._ph()
         ad_id = str(ad.get("ad_id") or "")
         if not ad_id:
@@ -1614,7 +1649,11 @@ class Database:
                 "store_domain", "platform", "body", "cta_text", "collation_count",
                 "publisher_platforms", "query", "country", "collected_at", "first_seen",
                 "last_seen_active", "days_active", "target_id", "preview_image_url",
-                "video_url", "video_sd_url", "product_key", "collation_id", "market")
+                "video_url", "video_sd_url", "product_key", "collation_id", "market",
+                "found_via", "found_job_id")
+        import ad_source
+        if not ad_source.valid(found_via):
+            found_via = ad_source.EXTENSION if ad_source.for_extension_tag(query) else ad_source.UNKNOWN
         values = (
             ad_id,
             ad.get("page_name") or "",
@@ -1641,6 +1680,8 @@ class Database:
             pkey,
             str(ad.get("collation_id") or ""),
             market,
+            found_via,
+            int(found_job_id) if found_job_id else None,
         )
         placeholders = ", ".join([p] * len(cols))
         col_list = ", ".join(cols)
@@ -1649,7 +1690,7 @@ class Database:
             cur = conn.cursor()
             # first_seen is preserved on updates
             if self.is_postgres:
-                updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c not in ("ad_id", "first_seen", "video_sd_url"))
+                updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c not in ("ad_id", "first_seen", "video_sd_url", "found_via", "found_job_id"))
                 updates = updates.replace("collation_id = EXCLUDED.collation_id",
                                           "collation_id = COALESCE(NULLIF(EXCLUDED.collation_id, ''), meta_ads.collation_id)")
                 updates += ", video_sd_url = COALESCE(NULLIF(EXCLUDED.video_sd_url, ''), meta_ads.video_sd_url)"
@@ -1657,7 +1698,7 @@ class Database:
                 sql = (f"INSERT INTO meta_ads ({col_list}) VALUES ({placeholders}) "
                        f"ON CONFLICT (ad_id) DO UPDATE SET {updates}")
             else:
-                updates = ", ".join(f"{c} = excluded.{c}" for c in cols if c not in ("ad_id", "first_seen", "video_sd_url"))
+                updates = ", ".join(f"{c} = excluded.{c}" for c in cols if c not in ("ad_id", "first_seen", "video_sd_url", "found_via", "found_job_id"))
                 updates = updates.replace("collation_id = excluded.collation_id",
                                           "collation_id = COALESCE(NULLIF(excluded.collation_id, ''), meta_ads.collation_id)")
                 updates += ", video_sd_url = COALESCE(NULLIF(excluded.video_sd_url, ''), meta_ads.video_sd_url)"
@@ -1904,10 +1945,14 @@ class Database:
                            keywords: Optional[list[str]] = None,
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
-                           price_state: str = "") -> tuple[str, list]:
+                           price_state: str = "", found_via: str = "") -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
+
+        if found_via:
+            where.append(f"found_via = {p}")
+            params.append(found_via)
 
         # 'dz' is the default Arabic bank; 'global' is the foreign side tab.
         market = str(market or "dz").strip().lower()
@@ -2020,7 +2065,7 @@ class Database:
                 keywords: Optional[list[str]] = None,
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
-                price_state: str = "") -> list[dict]:
+                price_state: str = "", found_via: str = "") -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2030,6 +2075,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
+            found_via=found_via,
         )
 
         order_map = {
@@ -2882,7 +2928,8 @@ class Database:
                   user_id: Optional[int] = None, min_product_ads: int = 0,
                   keywords: Optional[list[str]] = None,
                   niches: Optional[list[str]] = None, market: str = "dz",
-                  price_min: int = 0, price_max: int = 0, price_state: str = "") -> int:
+                  price_min: int = 0, price_max: int = 0, price_state: str = "",
+                  found_via: str = "") -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2891,6 +2938,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
+            found_via=found_via,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2898,7 +2946,8 @@ class Database:
                        start_date_max=start_date_max, min_days_active=min_days_active,
                        target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
                        keywords=keywords, niches=niches, market=market,
-                       price_min=price_min, price_max=price_max, price_state=price_state)
+                       price_min=price_min, price_max=price_max, price_state=price_state,
+                       found_via=found_via)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.

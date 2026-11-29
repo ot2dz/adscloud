@@ -100,7 +100,7 @@ def _save_ext_ad(ad: dict, query: str) -> bool:
     if user and user.get("role") != "admin" and db.ad_exists(ad["ad_id"]):
         return False
     ad = {k: (v if isinstance(v, bool) else str(v or "")[:_CAPS.get(k, 300)]) for k, v in ad.items()}
-    return db.save_ad(ad, query=query, country=FIXED_COUNTRY)
+    return db.save_ad(ad, query=query, country=FIXED_COUNTRY, found_via="extension")
 
 
 def _upsert_page(page_id: str, **fields) -> None:

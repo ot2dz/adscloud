@@ -238,6 +238,14 @@ class ScrapeManager:
         outcome = {"status": "done", "checkpoint": resume or None, "error": "", "scanned": 0, "ad_ids": [],
                    "completed": None}
         job_id = self.state.get("job_id")
+        # Which scan stores new ads: written once on each ad (ad_source.py).
+        import ad_source
+        try:
+            found_via = ad_source.for_job(db.get_job(int(job_id)) if job_id else None)
+        except Exception:  # noqa: BLE001
+            found_via = ad_source.UNKNOWN
+        if found_via == ad_source.UNKNOWN and mode:
+            found_via = ad_source.for_job({"mode": mode})
 
         # Whole-market scans embed their date window in the job label; the ad
         # tag stays clean so one ad carries "كل إعلانات السوق" instead of one
@@ -329,7 +337,8 @@ class ScrapeManager:
             aid = d.get("ad_id")
             if aid and aid not in seen_ad_ids:
                 seen_ad_ids.add(aid)
-                stored = db.save_ad(d, query=tag, country=country, market=market)
+                stored = db.save_ad(d, query=tag, country=country, market=market,
+                                    found_via=found_via, found_job_id=job_id)
                 now_iso = datetime.now(timezone.utc).isoformat()
                 d["collected_at"] = now_iso
                 if stored:
@@ -370,7 +379,8 @@ class ScrapeManager:
                     d = a.to_dict()
                     d["keywords"] = []
                     d["market"] = market
-                    stored = db.save_ad(d, query="", country=country, market=market)
+                    stored = db.save_ad(d, query="", country=country, market=market,
+                                        found_via=found_via, found_job_id=job_id)
                     if stored:
                         seen_ad_ids.add(a.ad_id)
                         self.state["stored"] += 1

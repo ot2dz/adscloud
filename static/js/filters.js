@@ -35,6 +35,9 @@ function updateFiltersCount() {
   if (mdays && parseInt(mdays.value || 0) > 0) n++;
   if (typeof minProductAds !== 'undefined' && minProductAds > 1) n++;
   if (typeof priceFilterActive === 'function' && priceFilterActive()) n++;
+  const fv = document.getElementById('found-via');
+  if (fv && fv.value) n++;
+  if (fv) fv.classList.toggle('border-blue-400', !!fv.value);
   const badge = document.getElementById('filters-count');
   if (badge) {
     badge.innerText = n;

@@ -63,6 +63,8 @@ def api_ads():
     target_id_val = int(target_id) if target_id and target_id.isdigit() else None
     keywords = [k.strip() for k in (request.args.get("keywords") or "").split(",") if k.strip()]
     niches = [x.strip() for x in (request.args.get("niche") or "").split(",") if x.strip()]
+    import ad_source
+    found_via = ad_source.valid(request.args.get("found_via", ""))
 
     filters = dict(
         search=search, stores_only=stores_only, query=query,
@@ -72,6 +74,7 @@ def api_ads():
         target_id=target_id_val, user_id=_scope_user_id(),
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
+        found_via=found_via,
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":

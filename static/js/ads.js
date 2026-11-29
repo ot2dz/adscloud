@@ -193,6 +193,8 @@ async function loadAds(opts = {}) {
 
   let url = `/api/ads?search=${encodeURIComponent(q)}&preset=${currentPreset}&start_date_min=${encodeURIComponent(dmin)}&start_date_max=${encodeURIComponent(dmax)}&min_days_active=${mdays}&sort_by=${sort}`;
   url += priceFilterParams();
+  const fv = (document.getElementById('found-via') || {}).value || '';
+  if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
   if (currentNiches.length) url += `&niche=${encodeURIComponent(currentNiches.join(','))}`;
@@ -449,7 +451,9 @@ function openAdDetails(adId) {
   if (a.page_id) rows.push(row('Page ID', escT(a.page_id), 'font-mono'));
   if (a.store_domain) rows.push(row('المتجر', escT(a.store_domain), 'font-mono text-blue-700'));
   if (a.platform) rows.push(row('المنصة', escT(a.platform)));
-  if (a.collected_at) rows.push(row('تاريخ السحب', escT(String(a.collected_at).slice(0, 10)), 'font-mono'));
+  if (a.first_seen) rows.push(row('أول سحب', escT(dzDateTime(a.first_seen)), 'font-mono'));
+  if (a.first_seen || a.found_via) rows.push(row('المصدر', escT(foundViaInfo(a.found_via)[1] + ' ' + foundViaInfo(a.found_via)[0])));
+  if (a.collected_at) rows.push(row('آخر تحديث', escT(dzDateTime(a.collected_at)), 'font-mono'));
   if (a.start_date) rows.push(row('تاريخ الإطلاق', escT(a.start_date), 'font-mono'));
   if (a.days_active != null) rows.push(row('الأيام النشطة', a.days_active, 'num'));
   rows.push(row('الحالة', a.is_active ? 'نشط' : `توقف بعد ${a.days_active || 1} يوم`, a.is_active ? 'text-emerald-700' : 'text-rose-700'));
@@ -522,6 +526,50 @@ function escAd(a) {
   out.link_url = safeUrl(a.link_url);
   out.preview_image_url = safeUrl(a.preview_image_url);
   return out;
+}
+
+// Which scan first brought the ad in (meta_ads.found_via, see ad_source.py).
+const FOUND_VIA = {
+  market_daily: ['سحب السوق اليومي', '🗓️', 'bg-sky-50 text-sky-700 border-sky-300'],
+  market: ['سحب كل السوق', '🌍', 'bg-teal-50 text-teal-700 border-teal-300'],
+  expand: ['توسيع الصفحات', '🔁', 'bg-violet-50 text-violet-700 border-violet-300'],
+  check: ['فحص الحالة', '🔎', 'bg-amber-50 text-amber-700 border-amber-300'],
+  winning: ['فحص المنتجات الرابحة', '⭐', 'bg-orange-50 text-orange-700 border-orange-300'],
+  search: ['بحثك اليدوي', '🙋', 'bg-emerald-50 text-emerald-700 border-emerald-300'],
+  target: ['جدولة المنافسين', '⏰', 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-300'],
+  extension: ['الإضافة', '🧩', 'bg-rose-50 text-rose-700 border-rose-300'],
+  ingest: ['عامل خارجي', '📡', 'bg-rose-50 text-rose-700 border-rose-300'],
+  unknown: ['غير معروف', '❔', 'bg-white text-slate-600 border-slate-200'],
+};
+function foundViaInfo(code) {
+  return FOUND_VIA[code] || FOUND_VIA.unknown;
+}
+// Algeria date (UTC+1, no DST) of a stored UTC timestamp.
+function dzDay(iso) {
+  const t = Date.parse(iso || '');
+  if (isNaN(t)) return String(iso || '').slice(0, 10);
+  return new Date(t + 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+function dzDateTime(iso) {
+  const t = Date.parse(iso || '');
+  if (isNaN(t)) return String(iso || '').slice(0, 16).replace('T', ' ');
+  return new Date(t + 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+// "📥 2026-11-28 · توسيع الصفحات": click to show only that source.
+function foundViaChipHtml(a) {
+  if (!a.first_seen && !a.found_via) return '';
+  const [label, icon, tone] = foundViaInfo(a.found_via);
+  const day = a.first_seen ? dzDay(a.first_seen) : '';
+  return `<button type="button" data-src="${escT(a.found_via || 'unknown')}" onclick="setFoundVia(this.dataset.src)"
+    title="أول سحب: ${escT(dzDateTime(a.first_seen))} — المصدر: ${escT(label)} (اضغط لعرض إعلانات هذا المصدر فقط)"
+    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${tone} hover:opacity-90">
+    📥 ${day ? `<span class="num">${escT(day)}</span> ·` : ''} ${icon} ${escT(label)}</button>`;
+}
+function setFoundVia(code) {
+  const sel = document.getElementById('found-via');
+  if (!sel) return;
+  sel.value = (sel.value === code) ? '' : code;
+  loadAds();
 }
 
 function dzToday() {
@@ -745,6 +793,7 @@ function adCardHtml(raw, opts = {}) {
 
         ${a.body ? `<p class="text-[12.5px] text-slate-600 leading-relaxed line-clamp-2">${escT((raw.body || '').slice(0, 220))}</p>` : ''}
         ${meta ? `<div class="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">${meta}</div>` : ''}
+        ${foundViaChipHtml(raw) ? `<div class="flex">${foundViaChipHtml(raw)}</div>` : ''}
 
         ${g ? `<div>
           <button type="button" data-key="${escT(g.key)}" onclick="toggleCardTimeline(this)"
