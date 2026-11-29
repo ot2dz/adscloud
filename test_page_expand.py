@@ -55,11 +55,14 @@ class CandidatesTest(unittest.TestCase):
         db.set_setting("page_expand_cod_only", "false")
         self.assertEqual([r["page_id"] for r in page_expand.candidates(db)], ["505", "501", "503"])
 
-    def test_very_big_pages_are_left_out(self):
-        db.save_entity_stat("page", "501", 1348)  # a game app, not a COD store
-        self.assertEqual([r["page_id"] for r in page_expand.candidates(db)], ["503"])
-        db.set_setting("page_expand_max_page", "0")  # no limit
+    def test_big_pages_are_expanded_too(self):
+        db.save_entity_stat("page", "501", 1348)  # a big store running 1000+ ads
+        db.set_setting("page_expand_max_page", "300")  # old setting: ignored now
         self.assertEqual([r["page_id"] for r in page_expand.candidates(db)], ["501", "503"])
+
+    def test_page_skipped_for_size_before_comes_back(self):
+        db.mark_page_expanded("501", 26, 0, "skipped_big")
+        self.assertIn("501", [r["page_id"] for r in page_expand.candidates(db)])
 
     def test_expanded_page_comes_back_only_when_meta_grows_after_the_wait(self):
         db.mark_page_expanded("501", 26, 25)
@@ -124,14 +127,13 @@ class ExpandJobTest(unittest.TestCase):
         self.assertEqual(len(self.urls), 2)  # the stopped page again, then the next
         self.assertEqual(out["status"], "done")
 
-    def test_a_running_job_skips_a_big_page_it_listed_earlier(self):
-        cp = {"pages": [{"id": "501", "name": "Popcorn Game", "meta": 1348, "have": 1},
+    def test_a_big_page_is_scraped_not_skipped(self):
+        cp = {"pages": [{"id": "501", "name": "Big Store", "meta": 1348, "have": 1},
                         {"id": "503", "name": "B", "meta": 9, "have": 2}], "i": 0, "found": 0}
         with mock.patch.object(sm, "scrape", side_effect=self.fake()):
             out, _ = self._run(resume=cp)
-        self.assertEqual(len(self.urls), 1)
-        self.assertIn("view_all_page_id=503", self.urls[0])
-        self.assertEqual(db._query_one("SELECT status FROM page_expand WHERE page_id='501'")["status"], "skipped_big")
+        self.assertEqual(len(self.urls), 2)
+        self.assertEqual(db._query_one("SELECT status FROM page_expand WHERE page_id='501'")["status"], "ok")
         self.assertEqual(out["status"], "done")
 
     def test_nothing_to_expand_is_not_an_error(self):
@@ -148,15 +150,14 @@ class ScheduleTest(unittest.TestCase):
         _setup()
         bg.manager.state["running"] = False
 
-    def test_due_only_when_idle_enabled_and_under_the_cap(self):
+    def test_due_while_pages_are_left_no_daily_cap(self):
         self.assertTrue(bg._page_expand_due())
         db.set_setting("page_expand_enabled", "false")
         self.assertFalse(bg._page_expand_due())
         db.set_setting("page_expand_enabled", "true")
-        db.set_setting("page_expand_daily", "2")
-        page_expand.bump(db, 2)
-        self.assertFalse(bg._page_expand_due())  # cap reached today
-        db.set_setting("page_expand_daily", "300")
+        db.set_setting("page_expand_daily", "2")  # old setting: ignored now
+        page_expand.bump(db, 500)
+        self.assertTrue(bg._page_expand_due())  # still pages left: keep going
         db.create_job(query="ساعة", source="manual")
         self.assertFalse(bg._page_expand_due())  # another scan waits: it goes first
 
@@ -170,14 +171,15 @@ class ScheduleTest(unittest.TestCase):
         c = app_module.app.test_client()
         c.post("/api/auth/login", json={"email": "admin@test.dz", "password": "pass-12345"})
         d = c.get("/api/page-expand").get_json()
-        self.assertEqual((d["pending_pages"], d["missing_ads"], d["daily"]), (2, 32, 300))
+        self.assertEqual((d["pending_pages"], d["missing_ads"]), (2, 32))
+        self.assertNotIn("daily", d)
         r = c.post("/api/page-expand/run").get_json()
         self.assertTrue(r["ok"])
         self.assertEqual(db.get_job(r["job_id"])["mode"], sm.EXPAND_MODE)
         self.assertEqual(c.post("/api/page-expand/run").status_code, 409)
-        c.post("/api/settings", json={"page_expand_daily": 50, "page_expand_min_gap": 10})
+        c.post("/api/settings", json={"page_expand_min_gap": 10})
         d = c.get("/api/page-expand").get_json()
-        self.assertEqual((d["daily"], d["min_gap"], d["pending_pages"]), (50, 10, 1))
+        self.assertEqual((d["min_gap"], d["pending_pages"]), (10, 1))
 
 
 if __name__ == "__main__":

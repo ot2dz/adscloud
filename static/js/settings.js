@@ -103,9 +103,7 @@ async function loadSettings() {
   document.getElementById('month-rescan-last').innerText = s.month_rescan_last ? `(آخر تشغيل: ${s.month_rescan_last})` : '';
   document.getElementById('cfg-sched-interval').value = s.interval_hours || 12;
   document.getElementById('cfg-page-expand').checked = (s.page_expand_enabled || 'true') === 'true';
-  document.getElementById('cfg-page-expand-daily').value = s.page_expand_daily || 300;
   document.getElementById('cfg-page-expand-gap').value = s.page_expand_min_gap || 3;
-  document.getElementById('cfg-page-expand-max').value = s.page_expand_max_page ?? 300;
   document.getElementById('cfg-page-expand-cod').checked = (s.page_expand_cod_only || 'true') === 'true';
   loadPageExpandStatus();
   document.getElementById('cfg-notify-enabled').checked = s.notify_enabled === 'true';
@@ -141,9 +139,7 @@ async function saveGeneralSettings() {
       interval_hours: schedInt,
       entity_stats_enabled: document.getElementById('cfg-entity-stats').checked,
       page_expand_enabled: document.getElementById('cfg-page-expand').checked,
-      page_expand_daily: parseInt(document.getElementById('cfg-page-expand-daily').value || '300'),
       page_expand_min_gap: parseInt(document.getElementById('cfg-page-expand-gap').value || '3'),
-      page_expand_max_page: parseInt(document.getElementById('cfg-page-expand-max').value || '0'),
       page_expand_cod_only: document.getElementById('cfg-page-expand-cod').checked,
       registration_open: document.getElementById('cfg-registration-open').checked,
       extension_registration_open: document.getElementById('cfg-extension-registration-open').checked,
@@ -313,7 +309,7 @@ async function loadPageExpandStatus() {
     if (!r.ok) return;
     const d = await r.json();
     const fmt = n => Number(n || 0).toLocaleString('en-US');
-    el.textContent = `ينتظر التوسيع: ${fmt(d.pending_pages)} صفحة (~${fmt(d.missing_ads)} إعلان ناقص) · اليوم: ${fmt(d.done_today)}/${fmt(d.daily)} صفحة`
+    el.textContent = `ينتظر التوسيع: ${fmt(d.pending_pages)} صفحة (~${fmt(d.missing_ads)} إعلان ناقص) · وُسّع اليوم: ${fmt(d.done_today)} صفحة`
       + (d.last ? ` · آخر تشغيل: ${String(d.last).slice(0, 16).replace('T', ' ')}` : '');
   } catch (e) { /* offline */ }
 }

@@ -163,15 +163,13 @@ def _queue_page_expand(source: str):
 
 
 def _page_expand_due() -> bool:
-    """Lowest priority: only when nothing runs or waits, within today's cap,
-    and when some page is still missing ads."""
+    """Lowest priority: only when nothing runs or waits and some page is
+    still missing ads. No daily cap: batch after batch until none is left."""
     import page_expand
     if not page_expand.config(db.get_settings())["enabled"]:
         return False
     if (manager.state.get("running") or db.has_pending_jobs(skip_modes=CHECK_MODES)
             or db.has_open_mode_job(EXPAND_MODE)):
-        return False
-    if page_expand.room_today(db) <= 0:
         return False
     return bool(page_expand.candidates(db, limit=1))
 

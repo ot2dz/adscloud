@@ -678,8 +678,7 @@ class ScrapeManager:
                 if not pages:
                     pages = [{"id": str(r["page_id"]), "name": r.get("page_name") or "", "meta": r.get("meta_ads"),
                               "have": int(r.get("have") or 0)}
-                             for r in page_expand.candidates(
-                                 db, limit=min(page_expand.BATCH, page_expand.room_today(db)) or page_expand.BATCH)]
+                             for r in page_expand.candidates(db, limit=page_expand.BATCH)]
                 i = int(resume.get("i") or 0)
                 found_total = int(resume.get("found") or 0)
                 outcome["slices_total"] = len(pages)
@@ -699,18 +698,9 @@ class ScrapeManager:
                 progress(f"🔁 توسيع الصفحات: {len(pages)} صفحة لها إعلانات نشطة في Meta أكثر مما عندنا"
                          + (f" — استئناف من الصفحة {i + 1}" if i else "") + ".")
                 outcome["completed"] = True
-                expand_settings = db.get_settings()
                 while i < len(pages) and not self.stop_event.is_set():
                     pg = pages[i]
                     got = []
-                    if page_expand.too_big(pg.get("meta"), expand_settings):
-                        progress(f"⏭ تخطي {pg['name'] or pg['id']}: {pg.get('meta')} إعلاناً — صفحة كبيرة جداً.")
-                        db.mark_page_expanded(pg["id"], pg.get("meta"), 0, "skipped_big")
-                        i += 1
-                        outcome["slices_ok"] = i
-                        expand_cp()
-                        continue
-
                     def page_ad(ad, _got=got):
                         _got.append(1)
                         on_ad(ad)

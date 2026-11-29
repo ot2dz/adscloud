@@ -2539,7 +2539,8 @@ class Database:
                f"LEFT JOIN page_expand pe ON pe.page_id = m.page_id "
                f"WHERE (m.market IS NULL OR m.market = 'dz') AND COALESCE(m.page_id, '') <> '' "
                f"AND es.ent_status = 'ok' AND es.ent_ads IS NOT NULL {size}"
-               f"AND (pe.page_id IS NULL OR (pe.expanded_at < {p} AND es.ent_ads > COALESCE(pe.meta_ads, 0))) "
+               f"AND (pe.page_id IS NULL OR pe.status = 'skipped_big' "  # size cap is gone: expand them
+               f"OR (pe.expanded_at < {p} AND es.ent_ads > COALESCE(pe.meta_ads, 0))) "
                f"GROUP BY m.page_id, es.ent_ads "
                f"HAVING es.ent_ads - SUM(COALESCE(m.is_active, 0)) >= {p}{cod}")
         return sql, [cut, int(min_gap), *cod_params]
