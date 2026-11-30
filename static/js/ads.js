@@ -576,6 +576,20 @@ function dzToday() {
   const d = new Date(Date.now() + 60 * 60 * 1000); // Algeria = UTC+1 (no DST)
   return d.toISOString().slice(0, 10);
 }
+// "يوم" / "يومين" / "3 أيام" / "11 يوم" — Arabic count of days.
+function arDays(n) {
+  n = Math.max(0, Math.round(Number(n) || 0));
+  if (n === 1) return 'يوم';
+  if (n === 2) return 'يومين';
+  if (n >= 3 && n <= 10) return `${n} أيام`;
+  return `${n} يوم`;
+}
+// Whole Algerian days from an ISO date/time to today (null if unknown).
+function daysSince(iso) {
+  const d = dzDay(iso);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  return Math.max(0, Math.round((Date.parse(dzToday()) - Date.parse(d)) / 86400000));
+}
 function isNewToday(a) {
   const fs = String((a && a.first_seen) || '').slice(0, 10);
   return !!fs && fs === dzToday();
@@ -737,10 +751,12 @@ function adCardHtml(raw, opts = {}) {
     const days = Math.max(a.days_active || 1, g ? g.max_days : 0);
     const active = g ? g.active > 0 : a.is_active;
     // Stopped: when it stopped (last day seen running) and how long it ran.
-    const stopDay = active ? '' : fmtDayAr(dzDay(g ? g.last_stopped : (raw.stopped_at || raw.last_seen_active)));
+    const stoppedAgo = active ? null : daysSince(g ? g.last_stopped : (raw.stopped_at || raw.last_seen_active));
+    const stopText = stoppedAgo === null ? '⏸ متوقف'
+      : stoppedAgo === 0 ? '⏸ متوقف اليوم' : `⏸ متوقف منذ ${arDays(stoppedAgo)}`;
     const statusText = active
-      ? `🟢 يعمل منذ ${days} ${days === 1 ? 'يوم' : 'أيام'}`
-      : `⏸ متوقف${stopDay ? ' منذ ' + stopDay : ''} · اشتغل ${days} ${days === 1 ? 'يوم' : 'أيام'}`;
+      ? `🟢 يعمل منذ ${arDays(days)}`
+      : `${stopText} · اشتغل ${arDays(days)}`;
     const adFbUrl = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(raw.ad_id || '')}`;
     const previewImg = a.preview_image_url || '';
     const videoSrc = cardVideoSrc(raw);
