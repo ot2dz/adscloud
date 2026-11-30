@@ -1980,7 +1980,11 @@ class Database:
 
         if stores_only:
             where.append("store_domain != '' AND store_domain IS NOT NULL")
-        if page_id:
+        if page_id and store_domain:
+            # Quick filter "page + store": everything of this advertiser.
+            where.append(f"(page_id = {p} OR store_domain = {p} OR query IN ({p}, {p}))")
+            params.extend([page_id, store_domain, page_id, store_domain])
+        elif page_id:
             where.append(f"(page_id = {p} OR query = {p})")
             params.extend([page_id, page_id])
         elif store_domain:
