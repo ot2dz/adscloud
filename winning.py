@@ -32,6 +32,8 @@ def build_messages(events: list[dict], info: Callable[[str], dict],
     """One HTML message per product, from its new events (oldest first)."""
     by_product: dict[str, list[dict]] = {}
     for e in events:
+        if (e.get("detail") or {}).get("backfilled"):
+            continue  # history rebuilt at startup, not news
         by_product.setdefault(e["product_key"], []).append(e)
     out = []
     for pkey, evs in by_product.items():
@@ -92,7 +94,13 @@ def notify_new_events(db, send: Optional[Callable[[str, str, str], bool]] = None
     sent = failed = 0
     if token and chat:
         for text in build_messages(events, lambda k: _product_info(db, k), db.product_active_count):
-            if send(token, chat, text):
+            ok = bool(send(token, chat, text))
+            try:
+                from notify import record_alert
+                record_alert(db, "winning", text, ok)
+            except Exception:  # noqa: BLE001
+                logger.exception("alert log failed")
+            if ok:
                 sent += 1
             else:
                 failed += 1

@@ -104,6 +104,10 @@ def winning_notify_loop() -> None:
                 logger.info("competitors: %s Telegram alert(s) sent", n)
         except Exception:
             logger.exception("competitor notify failed")
+        try:
+            db.set_setting("alerts_last_run", datetime.now(timezone.utc).isoformat())
+        except Exception:  # noqa: BLE001
+            pass
         time.sleep(WINNING_NOTIFY_EVERY_SEC)
 
 

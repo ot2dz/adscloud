@@ -1123,7 +1123,7 @@ class Database:
         val = str(target.get("target_value") or "").strip()
         mkt = str(target.get("market") or "dz").lower()
         mcond = "e.market = 'global'" if mkt == "global" else "(e.market IS NULL OR e.market = 'dz')"
-        if typ == "domain":
+        if typ == "domain" or (typ == "page" and not val.isdigit()):
             dom = val.lower()
             if dom.startswith("www."):
                 dom = dom[4:]
@@ -1756,14 +1756,19 @@ class Database:
                     # A new ad for a product whose older ads are all stopped is
                     # a relaunch, not just another creative.
                     if pkey:
-                        prev = cur.execute(
+                        # execute() then fetchone(): psycopg2's execute returns
+                        # None, so chaining them only worked on SQLite and every
+                        # launch on PostgreSQL was silently lost.
+                        cur.execute(
                             f"SELECT ad_id, COALESCE(stopped_at, last_seen_active) AS stopped "
                             f"FROM meta_ads WHERE product_key={p} AND ad_id<>{p} AND is_active=0 "
                             f"ORDER BY COALESCE(stopped_at, last_seen_active) DESC LIMIT 1",
-                            (pkey, ad_id)).fetchone()
-                        act = cur.execute(
+                            (pkey, ad_id))
+                        prev = cur.fetchone()
+                        cur.execute(
                             f"SELECT COUNT(*) AS c FROM meta_ads WHERE product_key={p} "
-                            f"AND ad_id<>{p} AND is_active=1", (pkey, ad_id)).fetchone()
+                            f"AND ad_id<>{p} AND is_active=1", (pkey, ad_id))
+                        act = cur.fetchone()
                         if prev and int(act[0] or 0) == 0:
                             detail.update({
                                 "relaunch_of": str(prev[0]),
@@ -1791,7 +1796,7 @@ class Database:
                         f"VALUES ({', '.join([p] * len(self._EVENT_COLS))})",
                         self._event_values(ad_id, event, now, detail, ev_row))
             except Exception as ev_err:  # noqa: BLE001
-                logger.debug("ad event log failed: %s", ev_err)
+                logger.warning("ad event log failed for %s: %s", ad_id, ev_err)
             # Product strength for every ad of this product (and the old group
             # if the ad moved). Persisted so the winning preset can filter SQL.
             try:
@@ -3858,10 +3863,16 @@ class Database:
         out = []
         for r in rows:
             val = str(r.get("target_value") or "").strip()
-            if r["type"] == "domain":
+            typ = r["type"]
+            if typ == "page" and not val.isdigit():
+                # Added as a page but holding a store host (e.g. x.myecomsite.net):
+                # its ads are found by their store.
+                typ = "domain"
+            if typ == "domain":
                 val = val.lower()
+                val = val[4:] if val.startswith("www.") else val
             if val:
-                out.append({"id": int(r["id"]), "type": r["type"], "value": val,
+                out.append({"id": int(r["id"]), "type": typ, "value": val,
                             "label": str(r.get("label") or "") or val})
         return out
 
@@ -3873,7 +3884,7 @@ class Database:
         return sorted(pages)
 
     def competitor_events_after(self, last_id: int, competitors: list[dict],
-                                limit: int = 5000) -> list[dict]:
+                                limit: int = 5000, since: str = "") -> list[dict]:
         """Events newer than ``last_id`` (oldest first) of these competitors'
         pages or stores. Each event carries ``target_id`` of its competitor."""
         pages = {c["value"]: c["id"] for c in competitors if c["type"] == "page"}
@@ -3888,10 +3899,14 @@ class Database:
         if stores:
             conds.append(f"LOWER(store_domain) IN ({', '.join([p] * len(stores))})")
             params += list(stores)
+        when = ""
+        if since:
+            when = f"AND event_at >= {p} "
+            params.append(since)
         rows = self._query(
             f"SELECT id, product_key, ad_id, page_id, event, event_at, detail, page_name, store_domain, "
             f"link_url, body FROM ad_events WHERE id > {p} AND (market IS NULL OR market = 'dz') "
-            f"AND ({' OR '.join(conds)}) ORDER BY id LIMIT {int(limit)}", tuple(params))
+            f"AND ({' OR '.join(conds)}) {when}ORDER BY id LIMIT {int(limit)}", tuple(params))
         for r in rows:
             r["detail"] = _json_or_empty(r.get("detail"))
             r["target_id"] = pages.get(str(r.get("page_id") or "")) or \

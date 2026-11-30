@@ -81,6 +81,33 @@ def _webhook_send(url: str, payload: dict) -> bool:
 
 _last_alert: dict = {}
 
+ALERT_LOG_KEY = "telegram_alert_log"
+ALERT_LOG_MAX = 40
+
+
+def record_alert(db, kind: str, text: str, ok: bool) -> None:
+    """Remember one alert (time, kind, first line, delivered or not) so the
+    dashboard can show what really went to Telegram."""
+    import re
+    from datetime import datetime, timezone
+    try:
+        log = json.loads(db.get_settings().get(ALERT_LOG_KEY) or "[]")
+        if not isinstance(log, list):
+            log = []
+    except ValueError:
+        log = []
+    first = re.sub(r"<[^>]+>", "", str(text or "").strip().split("\n")[0])[:120]
+    log.insert(0, {"at": datetime.now(timezone.utc).isoformat(), "kind": kind, "title": first, "ok": bool(ok)})
+    db.set_setting(ALERT_LOG_KEY, json.dumps(log[:ALERT_LOG_MAX], ensure_ascii=False))
+
+
+def alert_log(db) -> list:
+    try:
+        log = json.loads(db.get_settings().get(ALERT_LOG_KEY) or "[]")
+        return log if isinstance(log, list) else []
+    except ValueError:
+        return []
+
 
 def notify_alert(settings: dict, key: str, text: str, every_sec: float = 3600) -> bool:
     """One operational alert (e.g. "the work line is blocked") to Telegram,

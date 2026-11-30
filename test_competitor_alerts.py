@@ -111,6 +111,37 @@ class CompetitorAlertTest(unittest.TestCase):
         self.assertEqual(competitor_alerts.notify_new_events(db, send=lambda *a: False), 0)
         self.assertEqual(self._run(), 1)
 
+    def test_page_competitor_holding_a_store_host_matches_by_store(self):
+        db.add_user_target(self.admin, "page", "www.Shop.dz", label="Shop")
+        self.assertEqual([(c["type"], c["value"]) for c in db.alert_competitors()], [("domain", "shop.dz")])
+        self.assertEqual(db.watched_pages(), [])
+        self._run()
+        db.save_ad(_ad("n1", page_id="900"), query="x")
+        self.assertEqual(self._run(), 1)
+        self.assertIn("Shop", self.sent[-1])
+
+    def test_backfilled_history_is_not_sent(self):
+        db.add_user_target(self.admin, "page", "700")
+        self._run()
+        db.save_ad(_ad("n1"), query="x")
+        db._execute("UPDATE ad_events SET detail = '{\"backfilled\": true}'")
+        self.assertEqual(self._run(), 0)
+        self.assertEqual(self.sent, [])
+
+    def test_sends_are_logged_and_test_message(self):
+        import notify
+        db.add_user_target(self.admin, "page", "700", label="Lamp Store")
+        self.assertIn("لم يتغيّر شيء", competitor_alerts.test_message(db))
+        self._run()
+        db.save_ad(_ad("n1"), query="x")
+        self._run()
+        log = notify.alert_log(db)
+        self.assertEqual((log[0]["kind"], log[0]["ok"]), ("competitor", True))
+        self.assertIn("Lamp Store", log[0]["title"])
+        msg = competitor_alerts.test_message(db)
+        self.assertIn("🧪", msg)
+        self.assertIn("أطلق <b>1</b>", msg)
+
     def test_watched_pages_include_page_competitors(self):
         db.add_user_target(self.admin, "page", "700")
         db.add_user_target(self.admin, "domain", "shop.dz")

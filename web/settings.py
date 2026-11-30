@@ -216,6 +216,36 @@ def api_telegram_test():
     return jsonify({"ok": ok, "message": msg})
 
 
+@bp.route("/api/alerts/test", methods=["POST"])
+@admin_required
+def api_alerts_test():
+    """Send a real competitor alert (marked as a test) to the Telegram chat."""
+    import competitor_alerts
+    from notify import _telegram_send, record_alert
+    s = db.get_settings()
+    token = (s.get("telegram_token") or "").strip()
+    chat_id = (s.get("telegram_chat_id") or "").strip()
+    if not (token and chat_id):
+        return jsonify({"ok": False, "message": "احفظ توكن البوت و Chat ID أولاً."}), 400
+    text = competitor_alerts.test_message(db)
+    ok = _telegram_send(token, chat_id, text)
+    record_alert(db, "test", text, ok)
+    return jsonify({"ok": ok, "message": "✅ وصلت رسالة التجربة إلى تلجرام." if ok
+                    else "❌ تلجرام رفض الرسالة أو لم يُتصل به — راجع التوكن و Chat ID."})
+
+
+@bp.route("/api/alerts/log", methods=["GET"])
+@admin_required
+def api_alerts_log():
+    """What really went to Telegram, the competitors that are followed and
+    when the alert loop last ran."""
+    from notify import alert_log
+    s = db.get_settings()
+    return jsonify({"log": alert_log(db), "competitors": db.alert_competitors(),
+                    "winning": len(db.winning_pages()),
+                    "last_run": s.get("alerts_last_run") or ""})
+
+
 @bp.route("/api/schedule/run-now", methods=["POST"])
 @admin_required
 def api_schedule_run_now():

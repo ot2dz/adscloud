@@ -106,6 +106,7 @@ async function loadSettings() {
   document.getElementById('cfg-page-expand-gap').value = s.page_expand_min_gap || 3;
   document.getElementById('cfg-page-expand-cod').checked = (s.page_expand_cod_only || 'true') === 'true';
   loadPageExpandStatus();
+  loadAlertsLog();
   document.getElementById('cfg-notify-enabled').checked = s.notify_enabled === 'true';
   settingsSecret('cfg-tg-token', s.has_telegram_token);
   document.getElementById('cfg-tg-chat').value = s.telegram_chat_id || '';
@@ -330,3 +331,50 @@ async function runScheduleNow() {
   if (d.ok) alert(`⚡ تم إرسال ${d.enqueued} مهمة فحص دوري تزايدي للمحرك.`);
 }
 
+
+
+// ── Telegram alert log + "try a real competitor alert" ──
+const ALERT_KIND = { competitor: '👁 منافس', winning: '🏆 منتج رابح', test: '🧪 تجربة' };
+function alertAgo(iso) {
+  const t = Date.parse(iso || '');
+  if (isNaN(t)) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 60) return `قبل ${m} د`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `قبل ${h} س` : `قبل ${Math.round(h / 24)} يوم`;
+}
+async function loadAlertsLog() {
+  const info = document.getElementById('alerts-info');
+  const box = document.getElementById('alerts-log');
+  if (!info || !box) return;
+  try {
+    const r = await fetch('/api/alerts/log');
+    if (!r.ok) return;
+    const d = await r.json();
+    const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const comps = (d.competitors || []).map(c => esc(c.label)).join('، ');
+    info.innerHTML = `👁 منافسون تصلك تنبيهاتهم: <b>${(d.competitors || []).length}</b>${comps ? ' — ' + comps : ''}`
+      + ` · 🏆 صفحات منتجات رابحة: <b>${d.winning || 0}</b>`
+      + ` · آخر فحص للتنبيهات: <b>${d.last_run ? alertAgo(d.last_run) : 'لم يعمل بعد'}</b>`;
+    const log = d.log || [];
+    box.innerHTML = log.length ? log.slice(0, 15).map(e => `
+      <div class="flex items-center gap-2 ${e.ok ? 'text-slate-700' : 'text-rose-700'}">
+        <span class="shrink-0">${e.ok ? '✅' : '❌'}</span>
+        <span class="shrink-0 font-bold">${ALERT_KIND[e.kind] || esc(e.kind)}</span>
+        <span class="truncate">${esc(e.title)}</span>
+        <span class="ms-auto shrink-0 text-slate-400">${alertAgo(e.at)}</span>
+      </div>`).join('')
+      : '<div class="text-slate-400">لم يُرسل أي تنبيه بعد — يظهر هنا كل تنبيه يخرج إلى تلجرام (نجح أو فشل).</div>';
+  } catch (e) { /* offline */ }
+}
+async function testCompetitorAlert(btn) {
+  const label = btn.innerText;
+  btn.disabled = true; btn.innerText = '⏳ جارٍ الإرسال…';
+  try {
+    const r = await fetch('/api/alerts/test', { method: 'POST' });
+    const d = await r.json();
+    alert(d.message || (d.ok ? 'تم' : 'فشل'));
+  } catch (e) { alert('خطأ: ' + e.message); }
+  btn.disabled = false; btn.innerText = label;
+  loadAlertsLog();
+}

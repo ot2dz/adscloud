@@ -69,6 +69,8 @@ def build_messages(events: list[dict], competitors: dict[int, dict],
     today = today or date.today()
     by_target: dict[int, list[dict]] = {}
     for e in events:
+        if (e.get("detail") or {}).get("backfilled"):
+            continue  # history rebuilt at startup, not news
         if e.get("target_id") in competitors:
             by_target.setdefault(e["target_id"], []).append(e)
     out = []
@@ -140,7 +142,9 @@ def notify_new_events(db, send: Optional[Callable[[str, str, str], bool]] = None
     if token and chat:
         by_id = {c["id"]: c for c in competitors}
         for text in build_messages(events, by_id, db.competitor_active_count, today=today):
-            if send(token, chat, text):
+            ok = bool(send(token, chat, text))
+            _record(db, "competitor", text, ok)
+            if ok:
                 sent += 1
             else:
                 failed += 1
@@ -149,3 +153,35 @@ def notify_new_events(db, send: Optional[Callable[[str, str, str], bool]] = None
         return 0
     db.set_setting(WATERMARK_KEY, str(events[-1]["id"]))
     return sent
+
+
+def _record(db, kind: str, text: str, ok: bool) -> None:
+    try:
+        from notify import record_alert
+        record_alert(db, kind, text, ok)
+    except Exception:  # noqa: BLE001
+        logger.exception("alert log failed")
+
+
+def test_message(db, days: int = 14, today: Optional[date] = None) -> str:
+    """A real-looking alert for the "try it" button: the latest activity
+    (last ``days`` days) of the followed competitor that moved most recently,
+    marked as a test. Falls back to a short sample when nothing moved."""
+    head = "🧪 <b>تجربة تنبيه المنافسين</b> — هكذا تصلك التنبيهات الحقيقية:\n\n"
+    comps = db.alert_competitors()
+    if not comps:
+        return head + "⚠️ لا يوجد منافس تتابعه بحساب الأدمن (صفحة أو متجر)، فلن تصلك تنبيهات منافسين."
+    today = today or date.today()
+    since = (today - timedelta(days=days)).isoformat()
+    events = [e for e in db.competitor_events_after(0, comps, limit=20000, since=since)
+              if not (e.get("detail") or {}).get("backfilled")]
+    if events:
+        last_tid = events[-1]["target_id"]
+        mine = [e for e in events if e["target_id"] == last_tid]
+        msgs = build_messages(mine, {c["id"]: c for c in comps}, db.competitor_active_count, today=today)
+        if msgs:
+            return head + msgs[0]
+    names = "، ".join(c["label"] for c in comps[:8])
+    return head + (f"لم يتغيّر شيء عند منافسيك في آخر {days} يوم.\n"
+                   f"👁 تتابع {len(comps)}: {_esc(names)}\n"
+                   "ستصلك رسالة هنا عند أي إطلاق أو إيقاف أو إعادة تشغيل.")

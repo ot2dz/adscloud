@@ -366,6 +366,14 @@
             </label>
             <button type="button" onclick="testTelegram()" id="btn-tg-test" class="sbtn">🧪 فحص وإرسال رسالة تجريبية</button>
             <div id="tg-test-result" class="hidden p-3 rounded-xl text-xs leading-relaxed font-bold"></div>
+            <div class="border border-slate-200 rounded-xl p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="srow-t">📨 سجل التنبيهات المرسلة</div>
+                <button type="button" onclick="testCompetitorAlert(this)" class="sbtn">🧪 جرّب تنبيه منافس حقيقي</button>
+              </div>
+              <div id="alerts-info" class="text-[11px] text-slate-500 leading-relaxed"></div>
+              <div id="alerts-log" class="text-[11px] space-y-1"></div>
+            </div>
             <div class="text-[11px] bg-[#f0f7ff] border border-[#9fbbe0] rounded-xl px-3 py-2 text-slate-700 leading-relaxed">
               <b>السحب من الموبايل:</b> بعد الحفظ أرسل للبوت <code dir="ltr">/start</code>، ثم شارك أي رابط إعلان أو دومين أو كلمة مفتاحية — يُضاف سحب تلقائيًا.
               الأوامر: <code dir="ltr">/status</code> · <code dir="ltr">/stop</code> · <code dir="ltr">/id</code>.
