@@ -107,11 +107,16 @@ function renderSalesList(stores, days, admin) {
     return;
   }
   box.innerHTML = stores.map(s => {
+    const failed = admin && s.last_failed
+      ? `<span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">فشل آخر قياس — إعادة المحاولة تلقائيًا</span>`
+      : (!admin && s.last_failed
+        ? '<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">تعذّر التحديث مؤخرًا — سنعيد المحاولة</span>'
+        : '');
     const status = s.running
       ? '<span class="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">قيد التحديث…</span>'
       : (salesWhen(s)
         ? `<span class="text-[11px] text-slate-400 font-semibold">آخر تحديث: <span dir="ltr">${escT(salesWhen(s))}</span></span>`
-        : '<span class="text-[11px] text-slate-400 font-semibold">بانتظار أول تحديث…</span>');
+        : '<span class="text-[11px] text-slate-400 font-semibold">بانتظار أول تحديث…</span>') + failed;
     const off = Number(s.enabled || 0) ? '' : ' opacity-60';
     const todayTxt = s.today_measured ? (s.orders_today || 0) : '—';
     const yesterdayTxt = s.yesterday_measured ? (s.orders_yesterday || 0) : '—';
@@ -303,6 +308,7 @@ async function probeSalesStore(id, btn) {
     const r = await fetch('/api/sales/admin/stores/' + id + '/probe', { method: 'POST', credentials: 'same-origin' });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) salesMsg((d && d.error) || 'تعذّر بدء القياس', 'error');
+    else salesMsg('بدأ القياس — ستظهر النتيجة خلال لحظات، والفشل (cooldown) يعيد المحاولة تلقائيًا.', 'ok');
     loadSales();
   } catch (e) { salesMsg('خطأ في الاتصال', 'error'); }
   finally { if (btn) btn.disabled = false; }

@@ -789,7 +789,7 @@ def sales_probe_loop() -> None:
     on its own for the numbers to mean anything. Each probe creates one real
     Cash-on-Delivery order at a competitor, so the admin can turn it off.
     """
-    from web.sales import probe_store
+    from web.sales import probe_store, PROBE_GAP_SEC
     time.sleep(120)
     while True:
         try:
@@ -800,7 +800,9 @@ def sales_probe_loop() -> None:
                         probe_store(store)
                     except Exception:
                         logger.exception("auto sales probe failed for %s", store.get("store_host"))
-                    time.sleep(20)
+                    # Space stores out: LightFunnels refuses a second COD order
+                    # from the same egress IP too soon (cod_order_too_soon).
+                    time.sleep(PROBE_GAP_SEC)
         except Exception:
             logger.exception("sales probe loop failed")
         time.sleep(SALES_PROBE_EVERY_SEC)
@@ -833,6 +835,12 @@ def start_background_threads() -> None:
             logger.info("requeued %s job(s) left running by a previous process", n)
     except Exception:
         logger.exception("orphaned job requeue failed")
+    try:
+        n = db.reset_stale_lf_running()
+        if n:
+            logger.info("cleared %s stalled store-sales probe(s) from a previous run", n)
+    except Exception:
+        logger.exception("stalled sales probe reset failed")
     if not _auto_schedule_enabled():
         logger.info("AUTO_SCHEDULE=off: no automatic jobs will be queued")
     threading.Thread(target=scheduler_loop, daemon=True).start()

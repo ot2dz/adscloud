@@ -24,6 +24,10 @@ logger = logging.getLogger("meta_ads_db")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
+# A storefront probe that failed (LightFunnels cooldown, CDN block) is retried
+# after this many minutes instead of the store's full interval.
+LF_RETRY_MINUTES = float(os.environ.get("SALES_PROBE_RETRY_MINUTES", "30") or 30)
+
 # Path override keeps tests (and side-by-side runs) off the production file.
 _SQLITE_PATH = (os.environ.get("META_ADS_SQLITE")
                 or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "meta_ads.sqlite"))
@@ -4716,6 +4720,11 @@ class Database:
             owner = existing.get("created_by")
             if owner is not None and created_by is not None and int(owner) != int(created_by):
                 return None  # someone else already tracks this storefront
+            if owner is None and created_by is not None:
+                # legacy row with no owner: adopt it instead of returning a
+                # store the caller cannot see in their own list
+                self._execute(f"UPDATE lf_stores SET created_by={p} WHERE id={p}",
+                              (int(created_by), int(existing["id"])))
             self._execute(
                 f"UPDATE lf_stores SET product_url={p}, label={p}, account_id={p}, account_uid={p}, "
                 f"account_name={p}, funnel_id={p}, currency={p}, interval_hours={p} WHERE id={p}",
@@ -4907,7 +4916,11 @@ class Database:
         return out
 
     def lf_due_stores(self, now: Optional[datetime] = None) -> list[dict]:
-        """Enabled stores whose interval elapsed (auto-probe scheduler)."""
+        """Enabled stores whose interval elapsed (auto-probe scheduler).
+
+        A failed attempt (cooldown / HTTP block) is retried after
+        ``LF_RETRY_MINUTES`` instead of the full interval, so one block does
+        not freeze a storefront for a whole day."""
         now = now or datetime.now(timezone.utc)
         due = []
         for s in self.list_lf_stores(enabled_only=True):
@@ -4918,9 +4931,25 @@ class Database:
             if last is not None and last.tzinfo is None:
                 last = last.replace(tzinfo=timezone.utc)
             hours = float(s.get("interval_hours") or 12.0)
+            if (s.get("last_probe_status") or "") not in ("", "ok", "running"):
+                hours = min(hours, LF_RETRY_MINUTES / 60.0)
             if last is None or (now - last).total_seconds() >= hours * 3600:
                 due.append(s)
         return due
+
+    def reset_stale_lf_running(self) -> int:
+        """Clear 'running' markers left by a previous process (a probe that was
+        in flight when the app restarted). Without this the card stays on
+        'updating…' forever and the probe button stays disabled."""
+        p = self._ph()
+        rows = self._query(
+            f"SELECT id FROM lf_stores WHERE last_probe_status={p}", ("running",))
+        if rows:
+            self._execute(
+                f"UPDATE lf_stores SET last_probe_status='error', "
+                f"last_error={p} WHERE last_probe_status={p}",
+                ("probe interrupted by a restart", "running"))
+        return len(rows)
 
 
 db = Database()

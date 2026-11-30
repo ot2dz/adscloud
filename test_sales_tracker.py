@@ -237,6 +237,40 @@ class DbTest(unittest.TestCase):
         self.assertEqual(sum(r["orders"] for r in rows), 10)
         self.assertEqual(len([r for r in rows if r["measured"]]), 2)
 
+    def test_failed_probe_is_retried_soon(self):
+        """A cooldown must not freeze the storefront for the whole interval."""
+        from db.core import LF_RETRY_MINUTES
+        sid = db.add_lf_store(store_host="retry.myecomsite.net",
+                              product_url="https://retry.myecomsite.net/P",
+                              account_id="1", interval_hours=12)
+        now = datetime.now(timezone.utc)
+        db.add_lf_probe(sid, kind="cooldown", error="too soon", probed_at=now.isoformat())
+        later = now + timedelta(minutes=LF_RETRY_MINUTES + 5)
+        self.assertEqual([s["id"] for s in db.lf_due_stores(now=later)], [sid])
+        # ...while a successful probe waits the full interval
+        db.add_lf_probe(sid, kind="probe", order_number=7, probed_at=(now + timedelta(minutes=1)).isoformat())
+        self.assertEqual([s["id"] for s in db.lf_due_stores(now=later)], [])
+
+    def test_stale_running_is_cleared(self):
+        sid = db.add_lf_store(store_host="stale.myecomsite.net",
+                              product_url="https://stale.myecomsite.net/P", account_id="1")
+        db.update_lf_store(sid, last_probe_status="running")
+        self.assertEqual(db.reset_stale_lf_running(), 1)
+        row = db.get_lf_store(sid)
+        self.assertEqual(row["last_probe_status"], "error")
+        self.assertIn("restart", row["last_error"])
+        self.assertEqual(db.reset_stale_lf_running(), 0)
+
+    def test_legacy_row_is_adopted_by_its_first_user(self):
+        sid = db.add_lf_store(store_host="legacy.myecomsite.net",
+                              product_url="https://legacy.myecomsite.net/P", account_id="1",
+                              created_by=None)
+        again = db.add_lf_store(store_host="legacy.myecomsite.net",
+                                product_url="https://legacy.myecomsite.net/P", account_id="1",
+                                created_by=42)
+        self.assertEqual(again, sid)
+        self.assertEqual(db.get_lf_store(sid)["created_by"], 42)
+
 
 class ApiTest(unittest.TestCase):
     @classmethod
@@ -259,7 +293,7 @@ class ApiTest(unittest.TestCase):
         return c
 
     @staticmethod
-    def _detected(url):
+    def _detected(url, **kwargs):
         from urllib.parse import urlparse
         host = urlparse(url).netloc or "store.test"
         return {"host": host, "url": url, "account_id": "89823", "account_uid": "acc_X",
@@ -356,6 +390,22 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(other.delete(f"/api/sales/stores/{sid}").status_code, 404)
         self.assertEqual(other.post(f"/api/sales/stores/{sid}/toggle").status_code, 404)
         self.assertEqual(other.get("/api/sales/overview").get_json()["stores"], [])
+
+    def test_probe_proxy_prefers_saved_settings(self):
+        """The proxy saved in Settings must be used by the sales probe."""
+        import os
+        from unittest import mock
+        import web.sales as ws
+        db.set_setting("sales_probe_proxy", "")
+        db.set_setting("meta_ads_proxy", "1.2.3.4:8000:user:pass")
+        try:
+            with mock.patch.dict(os.environ, {"META_ADS_PROXY": ""}):
+                self.assertIn("1.2.3.4", ws._probe_proxy())
+            db.set_setting("sales_probe_proxy", "5.6.7.8:9000:user:pass")
+            self.assertIn("5.6.7.8", ws._probe_proxy())
+        finally:
+            db.set_setting("sales_probe_proxy", "")
+            db.set_setting("meta_ads_proxy", "")
 
 
 if __name__ == "__main__":

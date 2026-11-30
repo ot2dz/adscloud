@@ -31,6 +31,10 @@ SETTING_PROXY = "sales_probe_proxy"
 SETTING_AUTO = "sales_auto_probe"
 SETTING_ROTATE = "sales_rotate_before"
 
+# Gap between two storefront probes: LightFunnels refuses a second COD order
+# from the same egress IP too soon, so the stores are measured one at a time.
+PROBE_GAP_SEC = max(20.0, float(os.environ.get("SALES_PROBE_GAP_SEC", "90") or 90))
+
 
 def _is_admin() -> bool:
     return bool(getattr(g, "user", None) and g.user.get("role") == "admin")
@@ -51,12 +55,20 @@ def _settings_vars() -> dict:
 
 
 def _probe_proxy() -> str:
-    """Egress for storefront calls: the admin-set proxy, else the scrape proxy.
+    """Egress for storefront calls: the sales proxy, else the scrape proxy.
 
     A datacenter IP is often blocked by the storefront's CDN (HTTP 403), so the
-    production server reuses the residential proxy the scraper already has."""
+    production server reuses the residential proxy the scraper already has
+    (the one saved in Settings, then META_ADS_PROXY)."""
     cfg = _settings_vars()
-    return (cfg["proxy"] or (os.environ.get("META_ADS_PROXY") or "").strip())
+    if cfg["proxy"]:
+        return cfg["proxy"]
+    try:
+        from scrape_manager import _proxy_setting
+        saved = (_proxy_setting() or "").strip()
+    except Exception:  # noqa: BLE001
+        saved = ""
+    return saved or (os.environ.get("META_ADS_PROXY") or "").strip()
 
 
 def _is_running(store_id: int) -> bool:
@@ -113,6 +125,8 @@ def _public_store(s: dict) -> dict:
         "updated_at": s.get("last_checked_at") or s.get("last_probed_at") or "",
         "updated_at_local": s.get("updated_at_local") or "",
         "running": bool(s.get("running")),
+        # True when the last attempt failed (retrying soon). No internals.
+        "last_failed": (s.get("last_probe_status") or "") not in ("", "ok", "running"),
     }
 
 
@@ -127,6 +141,7 @@ def _public_overview(days: int) -> list[dict]:
     stores = db.lf_sales_overview(days=days, owner_id=owner)
     for s in stores:
         s["running"] = _is_running(int(s["id"])) or s.get("last_probe_status") == "running"
+        s["last_failed"] = (s.get("last_probe_status") or "") not in ("", "ok", "running")
     return stores
 
 
@@ -135,6 +150,9 @@ def _start_probe(store_id: int) -> bool:
     if not store or _is_running(store_id):
         return False
     _mark_running(store_id, True)
+    # Clearing an old "running" marker here unblocks the button even if the
+    # previous process died mid-probe and the startup reset never ran.
+    db.update_lf_store(store_id, last_probe_status="running", last_error="")
 
     def run():
         try:
@@ -171,11 +189,18 @@ def probe_store(store: dict) -> dict:
             return res
         except sales_tracker.SalesTrackError as exc:
             kind = {"cooldown": "cooldown", "otp": "otp"}.get(exc.code, "error")
+            # The storefront's own message is misleading (it echoes the thank-you
+            # page); keep a readable reason for the admin and the real one in logs.
+            friendly = {
+                "cooldown": "المتجر رفض الطلب: قياس آخر من نفس الـIP قبل قليل. يُعاد تلقائيًا خلال ~30 دقيقة.",
+                "otp": "المتجر يطلب رمز تحقق (OTP) — تعذّر إكمال القياس.",
+            }.get(kind)
             db.add_lf_probe(store_id, kind=kind, store_host=store["store_host"],
                             account_id=store.get("account_id") or "",
-                            funnel_id=store.get("funnel_id") or "", error=str(exc)[:500])
-            logger.warning("sales probe %s failed (%s)", store["store_host"], exc.code)
-            return {"ok": False, "code": exc.code, "error": str(exc)}
+                            funnel_id=store.get("funnel_id") or "",
+                            error=(friendly or str(exc))[:500])
+            logger.warning("sales probe %s failed (%s): %s", store["store_host"], exc.code, exc)
+            return {"ok": False, "code": exc.code, "error": friendly or str(exc)}
         except Exception as exc:  # noqa: BLE001 — never leave the row stuck on "running"
             db.update_lf_store(store_id, last_probe_status="error", last_error=str(exc)[:500])
             logger.exception("sales probe crashed for %s", store.get("store_host"))
@@ -214,23 +239,25 @@ def api_add_store():
         return jsonify({"ok": False, "error": f"يمكنك متابعة {MAX_STORES_FREE} متاجر كحد أقصى", "limit": True}), 400
 
     cfg = None
-    try:
-        cfg = sales_tracker.detect(url)
-    except sales_tracker.SalesTrackError as direct_err:
-        proxy = _probe_proxy()
-        if proxy:
-            try:
-                cfg = sales_tracker.detect(url, proxy=proxy)
-            except sales_tracker.SalesTrackError as exc:
-                direct_err = exc
-        if cfg is None:
-            # never explain the internals to a customer
-            msg = str(direct_err) if admin else "تعذّر التعرف على هذا المتجر. تأكد من أنه رابط منتج صحيح."
-            if admin and "403" in str(direct_err):
-                msg = ("تعذّر الوصول إلى المتجر (HTTP 403). غالبًا الخادم محجوب من المتجر — "
-                       "اضبط «بروكسي القياس» في الإعدادات أو تأكد من META_ADS_PROXY.")
-            return jsonify({"ok": False, "error": msg,
-                            "code": getattr(direct_err, "code", "invalid") if admin else "invalid"}), 400
+    last_err = None
+    # Prefer the configured proxy (the server IP is often blocked); fall back
+    # to a direct call so a broken proxy does not make the page unusable.
+    proxy = _probe_proxy()
+    for use_proxy in ([proxy, None] if proxy else [None]):
+        try:
+            cfg = (sales_tracker.detect(url, proxy=use_proxy) if use_proxy
+                   else sales_tracker.detect(url))
+            break
+        except sales_tracker.SalesTrackError as exc:
+            last_err = exc
+    if cfg is None and last_err is not None:
+        # never explain the internals to a customer
+        msg = str(last_err) if admin else "تعذّر التعرف على هذا المتجر. تأكد من أنه رابط منتج صحيح."
+        if admin and "403" in str(last_err):
+            msg = ("تعذّر الوصول إلى المتجر (HTTP 403). غالبًا الخادم محجوب من المتجر — "
+                   "اضبط بروكسي القياس في الإعدادات أو تأكد من META_ADS_PROXY.")
+        return jsonify({"ok": False, "error": msg,
+                        "code": getattr(last_err, "code", "invalid") if admin else "invalid"}), 400
 
     # free plan: only the first store is measured automatically
     enabled = 1 if admin or db.count_enabled_lf_stores(uid) == 0 else 0
@@ -311,12 +338,13 @@ def api_admin_probe_all():
         return jsonify({"ok": False, "error": "لا توجد متاجر مفعّلة"}), 409
 
     def run():
-        for s in stores:
+        for i, s in enumerate(stores):
+            if i:
+                time.sleep(PROBE_GAP_SEC)
             try:
                 probe_store(s)
             except Exception:  # noqa: BLE001
                 logger.exception("probe-all failed for %s", s.get("store_host"))
-            time.sleep(3)
 
     threading.Thread(target=run, daemon=True).start()
     _audit("sales_probe_all", f"{len(stores)} stores")
