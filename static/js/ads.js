@@ -205,7 +205,7 @@ async function loadAds(opts = {}) {
       url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}`;
     } else if (currentTargetFilter.type === 'advertiser') {
       url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}&store_domain=${encodeURIComponent(currentTargetFilter.domain)}`;
-    } else if (currentTargetFilter.type === 'domain') {
+    } else if (currentTargetFilter.type === 'domain' || currentTargetFilter.type === 'network') {
       url += `&store_domain=${encodeURIComponent(currentTargetFilter.value)}`;
     } else if (currentTargetFilter.type === 'keyword') {
       url += `&query=${encodeURIComponent(currentTargetFilter.value)}`;
@@ -855,6 +855,8 @@ function quickFilterItems(a) {
   if (pid) out.push(item('page', '🔎 إعلانات هذه الصفحة فقط'));
   if (dom) out.push(item('domain', '🔎 إعلانات هذا المتجر فقط'));
   if (pid && dom) out.push(item('advertiser', '🔎 الصفحة + المتجر معاً'));
+  if (dom) out.push(`<button type="button" data-domain="${escT(dom)}" onclick="openPixelNetwork(this.dataset.domain)"
+      class="w-full text-right px-3 py-2 rounded-lg hover:bg-[#eef6ff] text-[#174ea6]">🕸️ متاجر بنفس البيكسل</button>`);
   return out.join('') + '<div class="my-1 border-t border-slate-100"></div>';
 }
 function quickFilter(btn) {

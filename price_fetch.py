@@ -144,8 +144,8 @@ class _Resp:
         return json.loads(self.text)
 
 
-def _get(url: str, timeout: float) -> _Resp:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
+def _get(url: str, timeout: float, user_agent: str = USER_AGENT) -> _Resp:
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent,
                                                "Accept": "text/html,application/json;q=0.9"})
     try:
         with url_guard.open_public(req, timeout) as r:

@@ -1,4 +1,5 @@
 async function loadStores() {
+  if (typeof loadPixelNetworks === 'function') loadPixelNetworks();
   const r = await fetch('/api/stores' + adminUserParam('?')); const d = await r.json();
   document.getElementById('stores').innerHTML = d.stores.map(s => `
     <tr class="hover:bg-slate-50 transition">

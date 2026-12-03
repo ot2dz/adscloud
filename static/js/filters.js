@@ -361,7 +361,7 @@ function debounceLoadAds() {
 function filterByTarget(targetId, targetType, targetValue, targetLabel, extra) {
   currentTargetFilter = { id: targetId, type: targetType, value: targetValue, label: targetLabel, ...(extra || {}) };
   document.getElementById('target-filter-label').innerText = targetLabel || targetValue;
-  const typeAr = { page: 'صفحة', domain: 'متجر', advertiser: 'صفحة + متجر', keyword: 'كلمة', custom_url: 'رابط مخصص' };
+  const typeAr = { page: 'صفحة', domain: 'متجر', advertiser: 'صفحة + متجر', network: 'شبكة بيكسل', keyword: 'كلمة', custom_url: 'رابط مخصص' };
   document.getElementById('target-filter-type').innerText = typeAr[targetType] || targetType;
   document.getElementById('target-filter-banner').classList.remove('hidden');
   showTab('ads');
