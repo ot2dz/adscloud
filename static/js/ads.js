@@ -195,6 +195,7 @@ async function loadAds(opts = {}) {
   url += priceFilterParams();
   const fv = (document.getElementById('found-via') || {}).value || '';
   if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
+  if (pixelNetworkOnly) url += '&pixel_network=1';
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
   if (currentNiches.length) url += `&niche=${encodeURIComponent(currentNiches.join(','))}`;

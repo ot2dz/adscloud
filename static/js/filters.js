@@ -23,6 +23,13 @@ function toggleFiltersPanel() {
   }
 }
 
+// Only stores that share a pixel with another store (one owner, several stores).
+let pixelNetworkOnly = false;
+function togglePixelNetworkFilter() {
+  pixelNetworkOnly = !pixelNetworkOnly;
+  loadAds();
+}
+
 function updateFiltersCount() {
   let n = 0;
   if (currentPreset) n++;
@@ -38,6 +45,14 @@ function updateFiltersCount() {
   const fv = document.getElementById('found-via');
   if (fv && fv.value) n++;
   if (fv) fv.classList.toggle('border-blue-400', !!fv.value);
+  if (pixelNetworkOnly) n++;
+  const pn = document.getElementById('pixel-network-filter');
+  if (pn) {
+    pn.classList.toggle('border-blue-400', pixelNetworkOnly);
+    pn.classList.toggle('bg-[#eef6ff]', pixelNetworkOnly);
+    pn.classList.toggle('bg-white', !pixelNetworkOnly);
+    pn.classList.toggle('text-[#174ea6]', pixelNetworkOnly);
+  }
   const badge = document.getElementById('filters-count');
   if (badge) {
     badge.innerText = n;

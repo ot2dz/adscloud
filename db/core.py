@@ -1972,7 +1972,7 @@ class Database:
                            keywords: Optional[list[str]] = None,
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
-                           price_state: str = "", found_via: str = "") -> tuple[str, list]:
+                           price_state: str = "", found_via: str = "", pixel_network: bool = False) -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -1980,6 +1980,11 @@ class Database:
         if found_via:
             where.append(f"found_via = {p}")
             params.append(found_via)
+
+        if pixel_network:
+            # Stores sharing a Facebook / TikTok pixel with another store
+            # (platform pixels, on more than PLATFORM_MAX stores, left out).
+            where.append(f"store_domain IN ({self._PIXEL_NETWORK_SQL})")
 
         # 'dz' is the default Arabic bank; 'global' is the foreign side tab.
         market = str(market or "dz").strip().lower()
@@ -2101,7 +2106,7 @@ class Database:
                 keywords: Optional[list[str]] = None,
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
-                price_state: str = "", found_via: str = "") -> list[dict]:
+                price_state: str = "", found_via: str = "", pixel_network: bool = False) -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2111,7 +2116,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via,
+            found_via=found_via, pixel_network=pixel_network,
         )
 
         order_map = {
@@ -2971,7 +2976,7 @@ class Database:
                   keywords: Optional[list[str]] = None,
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
-                  found_via: str = "") -> int:
+                  found_via: str = "", pixel_network: bool = False) -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2980,7 +2985,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via,
+            found_via=found_via, pixel_network=pixel_network,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2989,7 +2994,7 @@ class Database:
                        target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
-                       found_via=found_via)
+                       found_via=found_via, pixel_network=pixel_network)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.
@@ -4938,6 +4943,14 @@ class Database:
         return out
 
     # ── store pixels ──────────────────────────────────────────────────────
+    _PIXEL_NETWORK_SQL = (
+        "SELECT a.domain FROM store_pixels a "
+        "JOIN store_pixels b ON b.kind = a.kind AND b.pixel_id = a.pixel_id AND b.domain <> a.domain "
+        "JOIN pixel_scans pa ON pa.domain = a.domain AND pa.status = 'found' "
+        "JOIN pixel_scans pb ON pb.domain = b.domain AND pb.status = 'found' "
+        "WHERE a.kind IN ('fb', 'tt') AND a.pixel_id NOT IN ("
+        "SELECT pixel_id FROM store_pixels GROUP BY pixel_id HAVING COUNT(*) > 20)")
+
     _PIXEL_DONE = ("found", "none", "shared")
 
     def pixel_scan_candidates(self, limit: int = 40, now: Optional[datetime] = None) -> list[str]:
@@ -5186,20 +5199,14 @@ class Database:
             f"WHERE me.domain = {p} AND me.kind IN ('fb', 'tt')", (domain,))
         return {r["domain"] for r in rows}
 
-    def store_page_count(self, domain: str) -> int:
-        row = self._query_one(
-            f"SELECT COUNT(DISTINCT page_id) AS c FROM meta_ads WHERE store_domain = {self._ph()} "
-            f"AND page_id IS NOT NULL AND page_id <> ''", (domain,))
-        return int((row or {}).get("c") or 0)
-
     def requeue_shared_pixel_scans(self) -> int:
-        """Read again the stores the first shared-host rule set aside (it
-        also caught single merchants using one pixel per product). Once."""
-        if self.get_settings().get("pixel_shared_rule") == "2":
+        """Read again the stores the old shared-host rule set aside (it only
+        ever caught single merchants using a pixel per product). Once."""
+        if self.get_settings().get("pixel_shared_rule") == "3":
             return 0
         rows = self._query("SELECT COUNT(*) AS c FROM pixel_scans WHERE status = 'shared'")
         self._execute("UPDATE pixel_scans SET checked_at = '' WHERE status = 'shared'")
-        self.set_setting("pixel_shared_rule", "2")
+        self.set_setting("pixel_shared_rule", "3")
         return int((rows[0] if rows else {}).get("c") or 0)
 
     def store_first_seen(self, domain: str) -> str:

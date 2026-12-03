@@ -74,7 +74,7 @@ def api_ads():
         target_id=target_id_val, user_id=_scope_user_id(),
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
-        found_via=found_via,
+        found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":

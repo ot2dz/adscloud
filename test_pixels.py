@@ -134,21 +134,34 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(db.pixel_scan_candidates(), ["one.dz"])
         self.assertEqual(db.requeue_shared_pixel_scans(), 0)
 
+    def test_bank_filter_only_stores_sharing_a_pixel(self):
+        for i, d in enumerate(("a.dz", "b.dz", "lone.dz", "g1.dz", "g2.dz", "none.dz")):
+            db.save_ad(_ad(f"ad{i}", d), query="x")
+        self._scan("a.dz", fb=[FB1])
+        self._scan("b.dz", fb=[FB1])
+        self._scan("lone.dz", fb=[FB2])
+        self._scan("g1.dz", gtm=["GTM-SAME1"])     # Google tags never link
+        self._scan("g2.dz", gtm=["GTM-SAME1"])
+        for i in range(21):                          # platform pixel ties nobody
+            self._scan(f"p{i}.dz", fb=["9999999999999999"])
+        self._scan("lone.dz", fb=[FB2, "9999999999999999"])
+        got = sorted(a["store_domain"] for a in db.get_ads(limit=20, stores_only=True, pixel_network=True))
+        self.assertEqual(got, ["a.dz", "b.dz"])
+        self.assertEqual(db.count_ads(stores_only=True, pixel_network=True), 2)
+        self.assertEqual(db.count_ad_groups(stores_only=True, pixel_network=True), 2)
+
     def test_network_filter_lists_ads_of_all_stores(self):
         for i, d in enumerate(("a.dz", "b.dz", "z.dz")):
             db.save_ad(_ad(f"ad{i}", d), query="x")
         got = sorted(a["store_domain"] for a in db.get_ads(limit=10, stores_only=True, store_domain="a.dz,b.dz"))
         self.assertEqual(got, ["a.dz", "b.dz"])
 
-    def test_scan_store_marks_shared_hosts(self):
-        pages = {"https://h.dz/1": f"fbq('init','{FB1}')", "https://h.dz/2": f"fbq('init','{FB2}')",
-                 "https://h.dz/3": f"fbq('init','{FB1}')"}
+    def test_pixel_per_product_keeps_every_pixel(self):
+        pages = {"https://h.dz/1": f"fbq('init','{FB1}')", "https://h.dz/2": f"fbq('init','{FB2}')"}
         with mock.patch.object(price_fetch, "_get",
                                side_effect=lambda u, t, user_agent=None: price_fetch._Resp(200, pages[u])):
-            self.assertEqual(pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"], pages=12)["status"], "shared")
-            one = pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"], pages=2)   # pixel per product
-            self.assertEqual((one["status"], one["pixels"]["fb"]), ("found", sorted([FB1, FB2])))
-            self.assertEqual(pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/3"])["status"], "found")
+            res = pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"])
+        self.assertEqual((res["status"], res["pixels"]["fb"]), ("found", sorted([FB1, FB2])))
 
 
 class AlertTest(unittest.TestCase):
