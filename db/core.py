@@ -4969,7 +4969,7 @@ class Database:
         p = self._ph()
         rows = self._query(
             f"SELECT page_id, link_url FROM meta_ads WHERE store_domain = {p} "
-            f"AND link_url LIKE 'http%' ORDER BY is_active DESC, collected_at DESC LIMIT 60", (domain,))
+            f"AND link_url LIKE {p} ORDER BY is_active DESC, collected_at DESC LIMIT 60", (domain, "http%"))
         out, pages = [], set()
         for r in rows:
             pid = str(r.get("page_id") or "")
@@ -5174,6 +5174,17 @@ class Database:
                                      f"AND store_domain IS NOT NULL AND store_domain <> ''", (c["value"],)):
                     out.setdefault(r["store_domain"], c["label"])
         return out
+
+    def pixel_neighbors(self, domain: str) -> set:
+        """Stores sharing a Facebook / TikTok pixel with ``domain`` directly
+        (one small query; the full chain is ``pixel_network``)."""
+        p = self._ph()
+        rows = self._query(
+            f"SELECT DISTINCT o.domain FROM store_pixels me JOIN store_pixels o "
+            f"ON o.kind = me.kind AND o.pixel_id = me.pixel_id AND o.domain <> me.domain "
+            f"JOIN pixel_scans ps ON ps.domain = o.domain AND ps.status = 'found' "
+            f"WHERE me.domain = {p} AND me.kind IN ('fb', 'tt')", (domain,))
+        return {r["domain"] for r in rows}
 
     def store_first_seen(self, domain: str) -> str:
         row = self._query_one(f"SELECT MIN(first_seen) AS f FROM meta_ads WHERE store_domain = {self._ph()}",

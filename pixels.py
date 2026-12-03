@@ -14,6 +14,7 @@ JSON-escaped twice), so the page is decoded first and then searched by key.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
@@ -33,8 +34,10 @@ PLATFORM_MAX = {"fb": 20, "tt": 20, "gtm": 8, "ga": 8}
 
 RECHECK_DAYS = 14           # stores re-read every two weeks
 RETRY_DAYS = 3              # failed / blocked reads retried sooner
-BATCH = 40
-WORKERS = 6
+# 500 stores every 5 minutes (~144k reads a day): one full pass over the
+# bank in a few hours. 20 parallel reads finish a batch well inside 5 min.
+BATCH = int(os.environ.get("PIXEL_SCAN_BATCH", "500") or 500)
+WORKERS = int(os.environ.get("PIXEL_SCAN_WORKERS", "20") or 20)
 USER_AGENT = "AdsCloud-PixelCheck/1.0 (+store pixel lookup)"
 
 _FBQ_RE = re.compile(r"""fbq\(\s*['"]init['"]\s*,\s*['"]?(\d{12,17})""")
@@ -144,20 +147,26 @@ def scan_batch(db, limit: int = BATCH, workers: int = WORKERS) -> dict:
     counts: dict[str, int] = {}
     if not domains:
         return counts
+    try:
+        comp = db.competitor_store_domains()   # once per batch, not per store
+    except Exception:  # noqa: BLE001
+        logger.exception("competitor stores failed")
+        comp = {}
     with ThreadPoolExecutor(max_workers=min(workers, len(domains))) as ex:
-        for res in ex.map(lambda d: _safe_scan(db, d), domains):
+        for res in ex.map(lambda d: _safe_scan(db, d, comp), domains):
             counts[res["status"]] = counts.get(res["status"], 0) + 1
     return counts
 
 
-def _safe_scan(db, domain: str) -> dict:
+def _safe_scan(db, domain: str, comp: Optional[dict] = None) -> dict:
     try:
         res = scan_and_save(db, domain)
     except Exception as e:  # noqa: BLE001 - one bad store must not stop the batch
         logger.exception("pixel scan failed for %s", domain)
         res = {"domain": domain, "status": "error", "detail": type(e).__name__}
     try:
-        notify_new_store(db, domain)
+        if res.get("status") == "found" and comp:
+            notify_new_store(db, domain, comp=comp)
     except Exception:  # noqa: BLE001
         logger.exception("pixel alert failed for %s", domain)
     return res
@@ -168,7 +177,7 @@ ALERTED_KEY = "pixel_alerted_domains"
 FRESH_STORE_DAYS = 14
 
 
-def notify_new_store(db, domain: str, send=None) -> bool:
+def notify_new_store(db, domain: str, send=None, comp: Optional[dict] = None) -> bool:
     """Telegram: a followed competitor opened a new store (same pixel).
 
     Sent once per new store, and only for stores first seen in our bank in
@@ -178,13 +187,10 @@ def notify_new_store(db, domain: str, send=None) -> bool:
     import json
     from datetime import datetime, timedelta, timezone
 
-    comp = db.competitor_store_domains()
+    comp = db.competitor_store_domains() if comp is None else comp
     if not comp or domain in comp:
         return False
-    net = db.pixel_network(domain)
-    linked = [s for s in net["stores"] if s["domain"] != domain and s["domain"] in comp]
-    if not linked:
-        return False
+    # Cheap checks first: most stores are old or share nothing with a competitor.
     first = db.store_first_seen(domain)
     if not first:
         return False
@@ -195,6 +201,12 @@ def notify_new_store(db, domain: str, send=None) -> bool:
     except ValueError:
         return False
     if datetime.now(timezone.utc) - first_dt > timedelta(days=FRESH_STORE_DAYS):
+        return False
+    if not (db.pixel_neighbors(domain) & set(comp)):
+        return False
+    net = db.pixel_network(domain)
+    linked = [s for s in net["stores"] if s["domain"] != domain and s["domain"] in comp]
+    if not linked:
         return False
     s = db.get_settings()
     try:
