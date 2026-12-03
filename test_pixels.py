@@ -126,6 +126,14 @@ class NetworkTest(unittest.TestCase):
         self._scan("a.dz", fb=[FB2])
         self.assertEqual([r["pixel_id"] for r in db._query("SELECT pixel_id FROM store_pixels")], [FB2])
 
+    def test_shared_scans_requeued_once(self):
+        db.save_ad(_ad("a1", "one.dz"), query="x")
+        db.save_pixel_scan("one.dz", "shared", {"fb": [FB1, FB2]})
+        self.assertEqual(db.pixel_scan_candidates(), [])
+        self.assertEqual(db.requeue_shared_pixel_scans(), 1)
+        self.assertEqual(db.pixel_scan_candidates(), ["one.dz"])
+        self.assertEqual(db.requeue_shared_pixel_scans(), 0)
+
     def test_network_filter_lists_ads_of_all_stores(self):
         for i, d in enumerate(("a.dz", "b.dz", "z.dz")):
             db.save_ad(_ad(f"ad{i}", d), query="x")
@@ -137,7 +145,9 @@ class NetworkTest(unittest.TestCase):
                  "https://h.dz/3": f"fbq('init','{FB1}')"}
         with mock.patch.object(price_fetch, "_get",
                                side_effect=lambda u, t, user_agent=None: price_fetch._Resp(200, pages[u])):
-            self.assertEqual(pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"])["status"], "shared")
+            self.assertEqual(pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"], pages=12)["status"], "shared")
+            one = pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/2"], pages=2)   # pixel per product
+            self.assertEqual((one["status"], one["pixels"]["fb"]), ("found", sorted([FB1, FB2])))
             self.assertEqual(pixels.scan_store("h.dz", ["https://h.dz/1", "https://h.dz/3"])["status"], "found")
 
 

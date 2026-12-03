@@ -5186,6 +5186,22 @@ class Database:
             f"WHERE me.domain = {p} AND me.kind IN ('fb', 'tt')", (domain,))
         return {r["domain"] for r in rows}
 
+    def store_page_count(self, domain: str) -> int:
+        row = self._query_one(
+            f"SELECT COUNT(DISTINCT page_id) AS c FROM meta_ads WHERE store_domain = {self._ph()} "
+            f"AND page_id IS NOT NULL AND page_id <> ''", (domain,))
+        return int((row or {}).get("c") or 0)
+
+    def requeue_shared_pixel_scans(self) -> int:
+        """Read again the stores the first shared-host rule set aside (it
+        also caught single merchants using one pixel per product). Once."""
+        if self.get_settings().get("pixel_shared_rule") == "2":
+            return 0
+        rows = self._query("SELECT COUNT(*) AS c FROM pixel_scans WHERE status = 'shared'")
+        self._execute("UPDATE pixel_scans SET checked_at = '' WHERE status = 'shared'")
+        self.set_setting("pixel_shared_rule", "2")
+        return int((rows[0] if rows else {}).get("c") or 0)
+
     def store_first_seen(self, domain: str) -> str:
         row = self._query_one(f"SELECT MIN(first_seen) AS f FROM meta_ads WHERE store_domain = {self._ph()}",
                               (domain,))

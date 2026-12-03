@@ -32,6 +32,7 @@ LINK_KINDS = ("fb", "tt")
 # every store it hosts) or a big agency's, never one advertiser.
 PLATFORM_MAX = {"fb": 20, "tt": 20, "gtm": 8, "ga": 8}
 
+SHARED_HOST_PAGES = 8      # a host advertised by this many pages may be many merchants
 RECHECK_DAYS = 14           # stores re-read every two weeks
 RETRY_DAYS = 3              # failed / blocked reads retried sooner
 # 500 stores every 5 minutes (~144k reads a day): one full pass over the
@@ -101,7 +102,7 @@ def _read(url: str, timeout: float) -> dict:
         return {"status": "error", "detail": type(e).__name__, "pixels": {}}
 
 
-def scan_store(domain: str, urls: list[str], timeout: float = 15) -> dict:
+def scan_store(domain: str, urls: list[str], timeout: float = 15, pages: int = 0) -> dict:
     """Read up to two product pages of a store (from different Facebook
     pages when possible) plus its home page as a last resort.
 
@@ -127,7 +128,10 @@ def scan_store(domain: str, urls: list[str], timeout: float = 15) -> dict:
         for k, ids in r["pixels"].items():
             merged.setdefault(k, set()).update(ids)
     pixels = {k: sorted(v) for k, v in merged.items()}
-    if len(fb_sets) >= 2 and not (fb_sets[0] & fb_sets[1]):
+    # Unrelated pixels on two pages mean many merchants on one host only
+    # when many Facebook pages advertise it: one merchant with a pixel per
+    # product (YouCan allows that) must keep all its pixels and links.
+    if len(fb_sets) >= 2 and not (fb_sets[0] & fb_sets[1]) and pages >= SHARED_HOST_PAGES:
         status = "shared"
     else:
         status = "found" if pixels else "none"
@@ -136,7 +140,7 @@ def scan_store(domain: str, urls: list[str], timeout: float = 15) -> dict:
 
 def scan_and_save(db, domain: str) -> dict:
     """Scan one store now and store the result (also used by the button)."""
-    res = scan_store(domain, db.pixel_scan_urls(domain))
+    res = scan_store(domain, db.pixel_scan_urls(domain), pages=db.store_page_count(domain))
     db.save_pixel_scan(domain, res["status"], res["pixels"], res.get("url", ""), res.get("detail", ""))
     return res
 

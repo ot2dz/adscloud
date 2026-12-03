@@ -819,6 +819,12 @@ def pixel_scan_loop() -> None:
     themselves, never Meta), so every store gets read and re-read in time."""
     import pixels
     time.sleep(90)
+    try:
+        n = db.requeue_shared_pixel_scans()
+        if n:
+            logger.info("pixel scan: %s shared-host stores queued again", n)
+    except Exception:
+        logger.exception("pixel requeue failed")
     while True:
         try:
             if _pixel_scan_enabled():
