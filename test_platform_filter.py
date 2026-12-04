@@ -111,6 +111,14 @@ class HtmlPlatformTest(unittest.TestCase):
         self.assertEqual(html_platform('<script src="https://cdn.youcan.shop/a.js"></script>'), "YouCan")
         self.assertEqual(html_platform('<div class="flexdz-store"></div>'), "FlexDZ")
 
+    def test_foorweb_store_markers(self):
+        # Markers seen on al-bait.foorweb.store (a Foorweb store, Next.js build).
+        page = '<img src="https://image.cdnfoorweb.com/p.png">' \
+               '<script>{"title":"Foorweb - منصة"}</script>' \
+               '<link href="https://foorweb-backend.sfo3.digitaloceanspaces.com/x.css">'
+        self.assertEqual(html_platform(page), "Foorweb")
+        self.assertEqual(platform_of("al-bait.foorweb.store"), "Foorweb")
+
     def test_lightfunnels_custom_domain_store(self):
         # Markers seen on bxrrt.com (a custom domain on LightFunnels).
         page = '<body><div id="portalForBuilder"></div><div id="lfTracking"></div>' \
