@@ -75,3 +75,12 @@ def api_pixel_settings():
     cfg = request.get_json(force=True, silent=True) or {}
     db.set_setting("pixel_scan_enabled", "true" if cfg.get("enabled") else "false")
     return jsonify({"ok": True})
+
+
+@bp.route("/api/pixels/requeue-all", methods=["POST"])
+@admin_required
+def api_pixel_requeue_all():
+    """Full re-check: every known store is due now; the scan loop works through them in batches."""
+    n = db.requeue_all_pixel_scans()
+    logger.info("pixel scan: %s stores queued for a full re-check", n)
+    return jsonify({"ok": True, "queued": n})

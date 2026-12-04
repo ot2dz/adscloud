@@ -828,16 +828,34 @@ def pixel_scan_loop() -> None:
     except Exception:
         logger.exception("pixel requeue failed")
     while True:
+        # Batch size and pause come from Settings > المهام التلقائية, read every
+        # round so a change applies without a restart.
+        batch, interval = _pixel_scan_tuning()
         try:
             if _pixel_scan_enabled():
-                counts = pixels.scan_batch(db)
+                counts = pixels.scan_batch(db, limit=batch)
                 if counts:
                     db.set_setting("pixel_scan_last", json.dumps(
                         {"at": datetime.now(timezone.utc).isoformat(), **counts}))
                     logger.info("pixel scan: %s", counts)
         except Exception:
             logger.exception("pixel scan loop failed")
-        time.sleep(PIXEL_SCAN_EVERY_SEC)
+        time.sleep(interval)
+
+
+def _pixel_scan_tuning() -> tuple[int, float]:
+    """(stores per round, seconds between rounds) from the settings, env as default."""
+    import pixels
+    s = db.get_settings()
+    try:
+        batch = int(s.get("pixel_scan_batch") or 0) or pixels.BATCH
+    except (TypeError, ValueError):
+        batch = pixels.BATCH
+    try:
+        interval = float(s.get("pixel_scan_interval_sec") or 0) or PIXEL_SCAN_EVERY_SEC
+    except (TypeError, ValueError):
+        interval = PIXEL_SCAN_EVERY_SEC
+    return max(10, min(2000, batch)), max(60.0, min(3600.0, interval))
 
 
 def start_background_threads() -> None:

@@ -50,6 +50,11 @@
           <option value="unknown">❔ غير معروف</option>
         </select>
 
+        <select id="platform-filter" onchange="loadAds()" title="المنصة: على أي منصة يعمل المتجر (Shopify، YouCan…)"
+          class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 shrink-0 max-w-[12rem]">
+          <option value="">🏪 كل المنصات</option>
+        </select>
+
         <button type="button" id="pixel-network-filter" onclick="togglePixelNetworkFilter()"
           title="اعرض فقط إعلانات المتاجر التي تشترك في نفس بيكسل فيسبوك أو تيك توك مع متجر آخر (نفس المالك)"
           class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 shrink-0 hover:bg-[#eef6ff]">🕸️ متاجر بنفس البيكسل</button>

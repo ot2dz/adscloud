@@ -21,6 +21,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 import price_fetch
+import store_filter
 
 logger = logging.getLogger("pixels")
 
@@ -96,7 +97,8 @@ def _read(url: str, timeout: float) -> dict:
         low = (r.text or "")[:20000].lower()
         if not found and any(c in low for c in price_fetch._CHALLENGE):
             return {"status": "blocked", "detail": "bot check", "pixels": {}}
-        return {"status": "ok", "detail": "", "pixels": found}
+        return {"status": "ok", "detail": "", "pixels": found,
+                "platform": store_filter.html_platform(r.text or "")}
     except Exception as e:  # noqa: BLE001 - timeouts, DNS, refused addresses
         return {"status": "error", "detail": type(e).__name__, "pixels": {}}
 
@@ -119,23 +121,28 @@ def scan_store(domain: str, urls: list[str], timeout: float = 15) -> dict:
         first = reads[0][1]
         status = "blocked" if any(r["status"] == "blocked" for _, r in reads) else "error"
         return {"domain": domain, "status": status, "pixels": {}, "url": reads[0][0],
-                "detail": first.get("detail", "")}
+                "detail": first.get("detail", ""), "platform": ""}
     merged: dict[str, set] = {}
     for _, r in ok:
         for k, ids in r["pixels"].items():
             merged.setdefault(k, set()).update(ids)
     pixels = {k: sorted(v) for k, v in merged.items()}
+    platform = next((r.get("platform") for _, r in ok if r.get("platform")), "")
     # Different pixels on two product pages are one merchant with a pixel per
     # product (checked on the live bank: every such store was a single
     # merchant). A pixel put on many stores is caught by PLATFORM_MAX instead.
     status = "found" if pixels else "none"
-    return {"domain": domain, "status": status, "pixels": pixels, "url": ok[0][0], "detail": ""}
+    return {"domain": domain, "status": status, "pixels": pixels, "url": ok[0][0], "detail": "",
+            "platform": platform}
 
 
 def scan_and_save(db, domain: str) -> dict:
     """Scan one store now and store the result (also used by the button)."""
     res = scan_store(domain, db.pixel_scan_urls(domain))
-    db.save_pixel_scan(domain, res["status"], res["pixels"], res.get("url", ""), res.get("detail", ""))
+    # Platform from the page only when Settings allow it (the link's own platform always counts).
+    html_on = str(db.get_settings().get("pixel_html_platform") or "true").lower() != "false"
+    db.save_pixel_scan(domain, res["status"], res["pixels"], res.get("url", ""), res.get("detail", ""),
+                       platform=res.get("platform", "") if html_on else "")
     return res
 
 

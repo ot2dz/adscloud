@@ -164,23 +164,87 @@ def is_store_domain(domain: str) -> bool:
     return True
 
 
+# Hosted store platforms by their domain. A host belongs to a platform when it
+# IS one of these roots or ends with ".<root>". The name is what the platform
+# filter shows.
+PLATFORM_ROOTS = (
+    ("YouCan", ("youcan.shop", "youcan.store")),
+    ("Shopify", ("myshopify.com", "shopify.com")),
+    ("LightFunnels", ("lightfunnels.com", "mylightfunnels.com")),
+    ("Ecomsite", ("myecomsite.net",)),
+    ("Orderlek", ("myorderlek.com",)),
+    ("Storeino", ("storeino.com",)),
+    ("EcomManager", ("ecomanager.dz",)),
+    ("Ecwid", ("ecwid.com",)),
+    ("Zid", ("zid.store",)),
+    ("Wix", ("wixsite.com",)),
+)
+# Platforms whose domain is not fixed (same hosts the browser extension uses).
+PLATFORM_HOST_PATTERNS = (
+    ("Foorweb", _re.compile(r"(^|\.)foorweb\.(store|shop|app|com)$")),
+    ("FlexDZ", _re.compile(r"(^|\.)flexdz\.(com|app|shop|store)$")),
+)
+
+
+# Platform signatures found in a store's page (same rules as the browser
+# extension's ADRA_PLATFORM_RULES). Checked in order; the first match wins.
+HTML_PLATFORM_RULES = (
+    ("Shopify", (
+        r"\bShopify\.theme\b", r"cdn\.shopify\.com", r"shopify-section", r"x-shopify-",
+        r"shopify_pay", r"shopify-features", r"shopifycloud", r"window\.Shopify", r"myshopify\.com",
+    )),
+    ("Foorweb", (
+        r"foorweb", r"cdn\.foorweb", r"foorweb\.(?:store|shop|app|com)", r"foorweb-app",
+        r"foorweb-store", r"foorweb-backend", r"\"googleSheetName\"\s*:\s*\"foorweb\"",
+        r"\"title\"\s*:\s*\"Foorweb",
+    )),
+    ("YouCan", (
+        r"youcan", r"cdn\.youcan", r"youcan\.shop", r"youcan\.store", r"youcan\.app",
+        r"youcan-pay", r"youcanjs",
+    )),
+    ("FlexDZ", (
+        r"flexdz", r"cdn\.flexdz", r"flexdz\.(?:com|app|shop|store)", r"flex-dz", r"flexdz-store",
+    )),
+)
+_HTML_PLATFORM_RES = tuple(
+    (name, _re.compile("|".join(f"(?:{p})" for p in pats), _re.IGNORECASE))
+    for name, pats in HTML_PLATFORM_RULES
+)
+
+
+def html_platform(html: str) -> str:
+    """Platform name found in a store page's HTML ("" when no signature matches)."""
+    if not html:
+        return ""
+    for name, rx in _HTML_PLATFORM_RES:
+        if rx.search(html):
+            return name
+    return ""
+
+
+def platform_of(host: str, url: str = "") -> str:
+    """Platform name for a store host ("Custom Domain" when none is known)."""
+    h = (host or "").lower()
+    for name, roots in PLATFORM_ROOTS:
+        if any(h == r or h.endswith("." + r) for r in roots):
+            return name
+    for name, rx in PLATFORM_HOST_PATTERNS:
+        if rx.search(h):
+            return name
+    low = (url or "").lower()
+    if "shopify" in low:
+        return "Shopify"
+    if "woocommerce" in low:
+        return "WooCommerce"
+    return "Custom Domain"
+
+
 def extract_store_domain(url: str) -> tuple[Optional[str], Optional[str]]:
     """Return (clean_domain, platform) for a store URL, else (None, None)."""
     host = host_of(url)
     if not host or not is_store_domain(host):
         return None, None
-
-    platform = "Custom Domain"
-    low = (url or "").lower()
-    if "youcan.shop" in host or "youcan.store" in host:
-        platform = "YouCan Shop"
-    elif "myshopify.com" in host or "shopify" in low:
-        platform = "Shopify"
-    elif "woocommerce" in low:
-        platform = "WooCommerce"
-    elif host.endswith(".dz"):
-        platform = "Algerian (.dz)"
-    return host, platform
+    return host, platform_of(host, url)
 
 
 # Query parameters that only track the click, never identify the product.

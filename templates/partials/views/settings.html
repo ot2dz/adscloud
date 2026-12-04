@@ -133,6 +133,36 @@
               <button type="button" onclick="runPageExpand(this)" class="sbtn shrink-0">🔁 وسّع الآن</button>
             </div>
           </div>
+
+          <div data-save="general" class="scard space-y-3">
+            <div class="scard-t">🕸️ فحص المتاجر: البكسل والمنصة</div>
+            <p class="text-xs text-slate-500">يقرأ السيرفر صفحات المتاجر ويستخرج بكسل فيسبوك/تيك توك ومنصة المتجر (Shopify، YouCan، Foorweb…). بلا تكلفة على Meta، والمواقع المحمية من الروبوتات تبقى بلا نتيجة.</p>
+            <label class="srow">
+              <input type="checkbox" id="cfg-pixel-scan" class="rounded text-blue-600">
+              <div>
+                <div class="srow-t">تشغيل الفحص الدوري للمتاجر</div>
+                <div class="srow-d">عند الإيقاف لا تُفحص متاجر جديدة، والنتائج السابقة تبقى كما هي.</div>
+              </div>
+            </label>
+            <label class="srow">
+              <input type="checkbox" id="cfg-pixel-html" class="rounded text-blue-600">
+              <div>
+                <div class="srow-t">كشف المنصة من محتوى صفحة المتجر</div>
+                <div class="srow-d">للمتاجر على نطاق خاص (مثلاً shop.example.dz). المنصة من الرابط تبقى لها الأولوية.</div>
+              </div>
+            </label>
+            <div class="flex items-center gap-3 flex-wrap text-[11px] font-bold text-slate-600">
+              <label class="flex items-center gap-1">متجر في كل دورة
+                <input id="cfg-pixel-batch" type="number" min="10" max="2000" class="sinput w-20 py-1 text-center font-black"></label>
+              <label class="flex items-center gap-1">ثوانٍ بين الدورات
+                <input id="cfg-pixel-interval" type="number" min="60" max="3600" class="sinput w-20 py-1 text-center font-black"></label>
+            </div>
+            <div id="pixel-scan-summary" class="text-[11px] text-slate-500"></div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" onclick="requeuePixelScans(this)" class="sbtn">🔁 أعد فحص كل المتاجر الآن</button>
+              <button type="button" onclick="reclassifyStores(this)" class="sbtn">🏷️ حدّث تسميات المنصات القديمة</button>
+            </div>
+          </div>
         </div>
 
         <!-- ═══ 3. PROXY & CONNECTION ═══ -->

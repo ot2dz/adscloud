@@ -65,6 +65,7 @@ def api_ads():
     niches = [x.strip() for x in (request.args.get("niche") or "").split(",") if x.strip()]
     import ad_source
     found_via = ad_source.valid(request.args.get("found_via", ""))
+    platform = (request.args.get("platform") or "").strip()[:60]
 
     filters = dict(
         search=search, stores_only=stores_only, query=query,
@@ -75,6 +76,7 @@ def api_ads():
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
         found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
+        platform=platform,
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":
@@ -348,6 +350,13 @@ def api_set_ad_niche(ad_id):
         return jsonify({"error": "slug required"}), 400
     ok = db.set_manual_niche(ad_id, slug, add=bool(cfg.get("add", True)))
     return jsonify({"ok": ok})
+
+
+@bp.route("/api/ads/platforms")
+@login_required
+def api_ad_platforms():
+    """Store platforms that hold ads, for the platform filter."""
+    return jsonify({"platforms": db.ad_platforms(user_id=_scope_user_id())})
 
 
 @bp.route("/api/stores")

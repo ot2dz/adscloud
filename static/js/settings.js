@@ -105,6 +105,11 @@ async function loadSettings() {
   document.getElementById('cfg-page-expand').checked = (s.page_expand_enabled || 'true') === 'true';
   document.getElementById('cfg-page-expand-gap').value = s.page_expand_min_gap || 3;
   document.getElementById('cfg-page-expand-cod').checked = (s.page_expand_cod_only || 'true') === 'true';
+  document.getElementById('cfg-pixel-scan').checked = (s.pixel_scan_enabled || 'true') === 'true';
+  document.getElementById('cfg-pixel-html').checked = (s.pixel_html_platform || 'true') === 'true';
+  document.getElementById('cfg-pixel-batch').value = s.pixel_scan_batch || 500;
+  document.getElementById('cfg-pixel-interval').value = s.pixel_scan_interval_sec || 300;
+  pixelScanSummary(s);
   loadPageExpandStatus();
   loadAlertsLog();
   document.getElementById('cfg-notify-enabled').checked = s.notify_enabled === 'true';
@@ -142,6 +147,10 @@ async function saveGeneralSettings() {
       page_expand_enabled: document.getElementById('cfg-page-expand').checked,
       page_expand_min_gap: parseInt(document.getElementById('cfg-page-expand-gap').value || '3'),
       page_expand_cod_only: document.getElementById('cfg-page-expand-cod').checked,
+      pixel_scan_enabled: document.getElementById('cfg-pixel-scan').checked,
+      pixel_html_platform: document.getElementById('cfg-pixel-html').checked,
+      pixel_scan_batch: parseInt(document.getElementById('cfg-pixel-batch').value || '500'),
+      pixel_scan_interval_sec: parseInt(document.getElementById('cfg-pixel-interval').value || '300'),
       registration_open: document.getElementById('cfg-registration-open').checked,
       extension_registration_open: document.getElementById('cfg-extension-registration-open').checked,
       cta_filter_enabled: document.getElementById('cfg-cta-filter').checked,
@@ -322,6 +331,42 @@ async function runPageExpand(btn) {
     const d = await r.json();
     alert(d.ok ? (d.queued ? '🕒 أُضيف توسيع الصفحات إلى قائمة الانتظار.' : '🔁 بدأ توسيع الصفحات.') : '⚠️ ' + (d.error || 'تعذّر البدء'));
     if (typeof loadJobs === 'function') loadJobs();
+  } finally { btn.disabled = false; }
+}
+
+// Last round of the store scan and how many stores have a known platform.
+function pixelScanSummary(s) {
+  let last = '';
+  try {
+    const d = JSON.parse(s.pixel_scan_last || '{}');
+    if (d.at) {
+      const parts = ['found', 'none', 'blocked', 'error'].filter(k => d[k]).map(k => `${k}: ${d[k]}`);
+      last = `آخر دورة: ${new Date(d.at).toLocaleString('ar-DZ')}${parts.length ? ' (' + parts.join('، ') + ')' : ''}`;
+    }
+  } catch (_e) { /* no round yet */ }
+  const plat = `المتاجر ذات منصة معروفة: ${s.pixel_platform_stores ?? 0}`;
+  document.getElementById('pixel-scan-summary').innerText = [last, plat].filter(Boolean).join(' — ');
+}
+
+// Full re-check: every known store is queued; the scan loop works through them in batches.
+async function requeuePixelScans(btn) {
+  if (!confirm('إعادة فحص كل المتاجر؟ سيقرأ السيرفر صفحات كل المتاجر تدريجياً (حسب الدفعة والفاصل المحددين). قد يستغرق ساعات.')) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/pixels/requeue-all', {method: 'POST'});
+    const d = await r.json();
+    alert(d.ok ? `🔁 أُضيف ${d.queued} متجراً إلى طابور الفحص.` : '⚠️ ' + (d.error || 'تعذّر البدء'));
+  } finally { btn.disabled = false; }
+}
+
+// Re-labels ads stored before the platform detection (old names, custom domains).
+async function reclassifyStores(btn) {
+  if (!confirm('تحديث تسميات المتاجر في كل الإعلانات المحفوظة؟')) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/maintenance/reclassify-stores', {method: 'POST'});
+    const d = await r.json();
+    alert(d.ok ? `🏷️ فُحص ${d.checked} إعلاناً، عُدّل ${d.changed}، حُذف ${d.cleared_non_store} غير متجر.` : '⚠️ ' + (d.error || 'تعذّر التحديث'));
   } finally { btn.disabled = false; }
 }
 

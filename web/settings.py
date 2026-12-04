@@ -78,6 +78,12 @@ def api_get_settings():
         "status_check_last": s.get("status_check_last", ""),
         "status_check_fallback": s.get("status_check_fallback", "true"),
         "status_check_summary": s.get("status_check_summary", ""),
+        "pixel_scan_enabled": s.get("pixel_scan_enabled", "true"),
+        "pixel_scan_batch": s.get("pixel_scan_batch", "500"),
+        "pixel_scan_interval_sec": s.get("pixel_scan_interval_sec", "300"),
+        "pixel_html_platform": s.get("pixel_html_platform", "true"),
+        "pixel_scan_last": s.get("pixel_scan_last", ""),
+        "pixel_platform_stores": db.count_pixel_platforms(),
     })
 
 
@@ -140,6 +146,16 @@ def api_set_settings():
                            str(max(1, min(30, int(cfg["status_check_interval_days"])))))
         except (TypeError, ValueError):
             pass
+    if "pixel_scan_enabled" in cfg:
+        db.set_setting("pixel_scan_enabled", "true" if cfg["pixel_scan_enabled"] else "false")
+    if "pixel_html_platform" in cfg:
+        db.set_setting("pixel_html_platform", "true" if cfg["pixel_html_platform"] else "false")
+    for key, lo, hi in (("pixel_scan_batch", 10, 2000), ("pixel_scan_interval_sec", 60, 3600)):
+        if key in cfg:
+            try:
+                db.set_setting(key, str(max(lo, min(hi, int(cfg[key])))))
+            except (TypeError, ValueError):
+                pass
     purged = None
     if "arabic_only" in cfg:
         db.set_setting("arabic_only", "true" if cfg["arabic_only"] else "false")

@@ -834,9 +834,20 @@ class Database:
             status TEXT,
             checked_at TEXT,
             url TEXT,
-            detail TEXT
+            detail TEXT,
+            platform TEXT DEFAULT ''
         )
         """)
+        # Databases made before the platform column: add it (same as above).
+        try:
+            if self.is_postgres:
+                cur.execute("ALTER TABLE pixel_scans ADD COLUMN IF NOT EXISTS platform TEXT DEFAULT ''")
+            else:
+                cols = [r[1] for r in cur.execute("PRAGMA table_info(pixel_scans)").fetchall()]
+                if "platform" not in cols:
+                    cur.execute("ALTER TABLE pixel_scans ADD COLUMN platform TEXT DEFAULT ''")
+        except Exception:
+            pass
         # LightFunnels sales tracker: one row per tracked storefront and one row
         # per probe (order number read from the store's thank-you page).
         cur.execute(f"""
@@ -1966,6 +1977,16 @@ class Database:
             return "", []
         return f"UPPER(COALESCE(cta_text, '')) IN ({', '.join([self._ph()] * len(allow))})", list(allow)
 
+    @staticmethod
+    def _platform_expr() -> str:
+        """The store platform of an ad, as the platform filter sees it: the one
+        from its link when known, else the one read from the store's page
+        (pixel_scans), else what the ad row holds. Unqualified column names:
+        same convention as the rest of the filter."""
+        return ("COALESCE(NULLIF(platform, 'Custom Domain'), "
+                "NULLIF((SELECT ps.platform FROM pixel_scans ps WHERE ps.domain = store_domain), ''), "
+                "platform)")
+
     def _build_ads_filter(self, search: str = "", stores_only: bool = False,
                            query: str = "", store_domain: str = "",
                            page_id: str = "", preset: str = "", active_only: bool = False,
@@ -1976,7 +1997,8 @@ class Database:
                            keywords: Optional[list[str]] = None,
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
-                           price_state: str = "", found_via: str = "", pixel_network: bool = False) -> tuple[str, list]:
+                           price_state: str = "", found_via: str = "", pixel_network: bool = False,
+                           platform: str = "") -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -1984,6 +2006,9 @@ class Database:
         if found_via:
             where.append(f"found_via = {p}")
             params.append(found_via)
+        if platform:
+            where.append(f"{self._platform_expr()} = {p}")
+            params.append(platform)
 
         if pixel_network:
             # Stores sharing a Facebook / TikTok pixel with another store
@@ -2110,7 +2135,8 @@ class Database:
                 keywords: Optional[list[str]] = None,
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
-                price_state: str = "", found_via: str = "", pixel_network: bool = False) -> list[dict]:
+                price_state: str = "", found_via: str = "", pixel_network: bool = False,
+                platform: str = "") -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2120,7 +2146,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via, pixel_network=pixel_network,
+            found_via=found_via, pixel_network=pixel_network, platform=platform,
         )
 
         order_map = {
@@ -2971,6 +2997,16 @@ class Database:
                 r["publisher_platforms"] = []
         return self.attach_niches(self.attach_keywords(rows))
 
+    def ad_platforms(self, user_id: Optional[int] = None) -> list[dict]:
+        """Store platforms that hold ads, with their ad counts (platform filter list)."""
+        clause, params = self._build_ads_filter(stores_only=True, user_id=user_id)
+        expr = self._platform_expr()
+        extra = f" AND {expr} IS NOT NULL AND {expr} <> ''"
+        sql = (f"SELECT {expr} AS platform, COUNT(*) AS n FROM meta_ads {clause}{extra} "
+               f"GROUP BY 1 ORDER BY n DESC")
+        rows = self._query(sql, tuple(params))
+        return [{"platform": r["platform"], "count": int(r["n"] or 0)} for r in rows]
+
     def count_ads(self, search: str = "", stores_only: bool = False,
                   query: str = "", store_domain: str = "",
                   page_id: str = "", preset: str = "", active_only: bool = False,
@@ -2980,7 +3016,7 @@ class Database:
                   keywords: Optional[list[str]] = None,
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
-                  found_via: str = "", pixel_network: bool = False) -> int:
+                  found_via: str = "", pixel_network: bool = False, platform: str = "") -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2989,7 +3025,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via, pixel_network=pixel_network,
+            found_via=found_via, pixel_network=pixel_network, platform=platform,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2998,7 +3034,7 @@ class Database:
                        target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
-                       found_via=found_via, pixel_network=pixel_network)
+                       found_via=found_via, pixel_network=pixel_network, platform=platform)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.
@@ -5010,15 +5046,19 @@ class Database:
                 break
         return out
 
-    def save_pixel_scan(self, domain: str, status: str, pixels: dict, url: str = "", detail: str = "") -> None:
-        """Store one store's read. A failed read keeps the pixels known before."""
+    def save_pixel_scan(self, domain: str, status: str, pixels: dict, url: str = "", detail: str = "",
+                        platform: str = "") -> None:
+        """Store one store's read. A failed read keeps the pixels known before,
+        and the platform seen before (a read that found none keeps the old one)."""
         p = self._ph()
         now = _now()
         self._execute(
-            f"INSERT INTO pixel_scans (domain, status, checked_at, url, detail) VALUES ({p},{p},{p},{p},{p}) "
+            f"INSERT INTO pixel_scans (domain, status, checked_at, url, detail, platform) "
+            f"VALUES ({p},{p},{p},{p},{p},{p}) "
             f"ON CONFLICT (domain) DO UPDATE SET status = excluded.status, checked_at = excluded.checked_at, "
-            f"url = excluded.url, detail = excluded.detail",
-            (domain, status, now, (url or "")[:500], (detail or "")[:200]))
+            f"url = excluded.url, detail = excluded.detail, "
+            f"platform = CASE WHEN excluded.platform <> '' THEN excluded.platform ELSE pixel_scans.platform END",
+            (domain, status, now, (url or "")[:500], (detail or "")[:200], (platform or "")[:60]))
         if status not in self._PIXEL_DONE:
             return
         keep = {(k, str(i)) for k, ids in (pixels or {}).items() for i in ids}
@@ -5207,6 +5247,18 @@ class Database:
             f"JOIN pixel_scans ps ON ps.domain = o.domain AND ps.status = 'found' "
             f"WHERE me.domain = {p} AND me.kind IN ('fb', 'tt')", (domain,))
         return {r["domain"] for r in rows}
+
+    def count_pixel_platforms(self) -> int:
+        """Stores whose platform is known from their page or domain."""
+        row = self._query_one("SELECT COUNT(*) AS c FROM pixel_scans WHERE platform IS NOT NULL AND platform <> ''")
+        return int((row or {}).get("c") or 0)
+
+    def requeue_all_pixel_scans(self) -> int:
+        """Make every store due now: the scan loop re-reads them in its batches."""
+        row = self._query_one("SELECT COUNT(*) AS c FROM pixel_scans")
+        n = int((row or {}).get("c") or 0)
+        self._execute("UPDATE pixel_scans SET checked_at = ''")
+        return n
 
     def requeue_shared_pixel_scans(self) -> int:
         """Read again the stores the old shared-host rule set aside (it only

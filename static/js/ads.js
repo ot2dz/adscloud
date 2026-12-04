@@ -195,6 +195,8 @@ async function loadAds(opts = {}) {
   url += priceFilterParams();
   const fv = (document.getElementById('found-via') || {}).value || '';
   if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
+  const pf = (document.getElementById('platform-filter') || {}).value || '';
+  if (pf) url += `&platform=${encodeURIComponent(pf)}`;
   if (pixelNetworkOnly) url += '&pixel_network=1';
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
@@ -568,6 +570,32 @@ function foundViaChipHtml(a) {
     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${tone} hover:opacity-90">
     📥 ${day ? `<span class="num">${escT(day)}</span> ·` : ''} ${icon} ${escT(label)}</button>`;
 }
+// Store platform filter: options come from the platforms that hold ads now,
+// with how many ads each has. The chosen value is kept on refresh.
+async function loadPlatformOptions() {
+  const sel = document.getElementById('platform-filter');
+  if (!sel) return;
+  try {
+    const r = await fetch('/api/ads/platforms');
+    if (!r.ok) return;
+    const { platforms = [] } = await r.json();
+    const keep = sel.value;
+    sel.innerHTML = '';
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = '🏪 كل المنصات';
+    sel.appendChild(all);
+    for (const p of platforms) {
+      const o = document.createElement('option');
+      o.value = p.platform;
+      o.textContent = `${p.platform} (${p.count})`;
+      sel.appendChild(o);
+    }
+    sel.value = keep;
+  } catch (_e) { /* keep the default option */ }
+}
+document.addEventListener('DOMContentLoaded', loadPlatformOptions);
+
 function setFoundVia(code) {
   const sel = document.getElementById('found-via');
   if (!sel) return;
