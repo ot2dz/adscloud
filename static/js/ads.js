@@ -195,6 +195,7 @@ async function loadAds(opts = {}) {
   url += priceFilterParams();
   const fv = (document.getElementById('found-via') || {}).value || '';
   if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
+  if (pixelNetworkOnly) url += '&pixel_network=1';
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
   if (currentNiches.length) url += `&niche=${encodeURIComponent(currentNiches.join(','))}`;
@@ -203,7 +204,9 @@ async function loadAds(opts = {}) {
     if (currentTargetFilter.id) url += `&target_id=${currentTargetFilter.id}`;
     if (currentTargetFilter.type === 'page') {
       url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}`;
-    } else if (currentTargetFilter.type === 'domain') {
+    } else if (currentTargetFilter.type === 'advertiser') {
+      url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}&store_domain=${encodeURIComponent(currentTargetFilter.domain)}`;
+    } else if (currentTargetFilter.type === 'domain' || currentTargetFilter.type === 'network') {
       url += `&store_domain=${encodeURIComponent(currentTargetFilter.value)}`;
     } else if (currentTargetFilter.type === 'keyword') {
       url += `&query=${encodeURIComponent(currentTargetFilter.value)}`;
@@ -828,6 +831,7 @@ function adCardHtml(raw, opts = {}) {
           ${winStarHtml(raw, iconBtn)}
           <button type="button" onclick="toggleAdMenu(event, '${menuId}')" class="${iconBtn} text-base font-bold" title="خيارات إضافية">⋯</button>
           <div id="${menuId}" class="ad-menu hidden absolute left-0 bottom-12 w-52 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-30 text-xs font-semibold">
+            ${quickFilterItems(a)}
             ${a.link_url ? `<a href="${a.link_url}" target="_blank" rel="noopener" class="block text-right px-3 py-2 rounded-lg hover:bg-slate-50 text-slate-700">فتح المتجر</a>` : ''}
             <a href="${adFbUrl}" target="_blank" rel="noopener" class="block text-right px-3 py-2 rounded-lg hover:bg-slate-50 text-slate-700">مكتبة إعلانات Meta</a>
             <button type="button" data-text="${a.body || ''}" onclick="copyAdText(this.dataset.text)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-slate-50 text-slate-700">نسخ نص الإعلان</button>
@@ -839,6 +843,30 @@ function adCardHtml(raw, opts = {}) {
         </div>
       </div>
     </article>`;
+}
+
+// Quick filters in the card menu: this page, this store, or both together.
+function quickFilterItems(a) {
+  const pid = String(a.page_id || ''), dom = String(a.store_domain || '');
+  if (!pid && !dom) return '';
+  const name = String(a.page_name || '');
+  const item = (kind, text) => `<button type="button" data-kind="${kind}" data-page="${escT(pid)}" data-domain="${escT(dom)}" data-name="${escT(name)}"
+      onclick="quickFilter(this)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-[#eef6ff] text-[#174ea6]">${text}</button>`;
+  const out = [];
+  if (pid) out.push(item('page', '🔎 إعلانات هذه الصفحة فقط'));
+  if (dom) out.push(item('domain', '🔎 إعلانات هذا المتجر فقط'));
+  if (pid && dom) out.push(item('advertiser', '🔎 الصفحة + المتجر معاً'));
+  if (dom) out.push(`<button type="button" data-domain="${escT(dom)}" onclick="openPixelNetwork(this.dataset.domain)"
+      class="w-full text-right px-3 py-2 rounded-lg hover:bg-[#eef6ff] text-[#174ea6]">🕸️ متاجر بنفس البيكسل</button>`);
+  return out.join('') + '<div class="my-1 border-t border-slate-100"></div>';
+}
+function quickFilter(btn) {
+  const { kind, page, domain, name } = btn.dataset;
+  document.querySelectorAll('.ad-menu').forEach(x => x.classList.add('hidden'));
+  const label = kind === 'page' ? (name || page) : kind === 'domain' ? domain : `${name || page} + ${domain}`;
+  filterByTarget(null, kind, kind === 'domain' ? domain : page, label, kind === 'advertiser' ? { domain } : null);
+  const t = document.getElementById('target-filter-banner');
+  if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function toggleAdMenu(e, id) {

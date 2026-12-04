@@ -137,6 +137,35 @@ class SecurityTest(unittest.TestCase):
             for _ in range(12):
                 self.assertEqual(c.get("/api/video?u=https://x.fbcdn.net/a").status_code, 502)
 
+    def test_video_follows_fbcdn_redirects_only(self):
+        c, _ = self.login("joe")
+        ok = mock.Mock(status_code=206, headers={"Content-Type": "video/mp4"})
+        ok.iter_content.side_effect = lambda n: iter([b"vid"])
+
+        def hop(to):
+            return mock.Mock(status_code=302, headers={"Location": to})
+
+        with mock.patch("curl_cffi.requests.get",
+                        side_effect=[hop("https://video.xx.fbcdn.net/b?oe=1"), ok]) as get:
+            r = c.get("/api/video?u=https://video.fogx1-1.fna.fbcdn.net/a", headers={"Range": "bytes=0-9"})
+            self.assertEqual((r.status_code, r.data), (206, b"vid"))
+            r.close()
+            self.assertEqual(get.call_args_list[1].args[0], "https://video.xx.fbcdn.net/b?oe=1")
+            self.assertEqual(get.call_args_list[1].kwargs["headers"], {"Range": "bytes=0-9"})
+        for bad in ("https://evil.com/x", "http://video.xx.fbcdn.net/b"):
+            with mock.patch("curl_cffi.requests.get", side_effect=[hop(bad)]):
+                self.assertEqual(c.get("/api/video?u=https://x.fbcdn.net/a").status_code, 502)
+        loop = [hop("https://x.fbcdn.net/a") for _ in range(4)]
+        with mock.patch("curl_cffi.requests.get", side_effect=loop) as get:
+            self.assertEqual(c.get("/api/video?u=https://x.fbcdn.net/a").status_code, 502)
+            self.assertEqual(get.call_count, 4)
+        # Slots all came back after the refusals.
+        with mock.patch("curl_cffi.requests.get", return_value=ok):
+            for _ in range(6):
+                r = c.get("/api/video?u=https://x.fbcdn.net/a")
+                self.assertEqual(r.status_code, 206)
+                r.close()
+
     def test_ssrf_blocked(self):
         for ip in ("127.0.0.1", "10.0.1.1", "169.254.169.254", "100.74.85.73", "192.168.1.1", "0.0.0.0",
                    "::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "fd00::1"):

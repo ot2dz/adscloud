@@ -334,7 +334,7 @@ async function runScheduleNow() {
 
 
 // ── Telegram alert log + "try a real competitor alert" ──
-const ALERT_KIND = { competitor: '👁 منافس', winning: '🏆 منتج رابح', test: '🧪 تجربة' };
+const ALERT_KIND = { competitor: '👁 منافس', winning: '🏆 منتج رابح', test: '🧪 تجربة', pixel: '🕸️ متجر جديد' };
 function alertAgo(iso) {
   const t = Date.parse(iso || '');
   if (isNaN(t)) return '';

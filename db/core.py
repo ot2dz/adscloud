@@ -815,6 +815,28 @@ class Database:
         )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_product_prices_price ON product_prices (price)")
+        # Store pixels: tracking IDs (Facebook / TikTok pixel, Google tags) read
+        # from each store's product page. Stores sharing one are one network.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS store_pixels (
+            domain TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            pixel_id TEXT NOT NULL,
+            first_seen TEXT,
+            last_seen TEXT,
+            PRIMARY KEY (domain, kind, pixel_id)
+        )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_store_pixels_pixel ON store_pixels (kind, pixel_id)")
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS pixel_scans (
+            domain TEXT PRIMARY KEY,
+            status TEXT,
+            checked_at TEXT,
+            url TEXT,
+            detail TEXT
+        )
+        """)
         # LightFunnels sales tracker: one row per tracked storefront and one row
         # per probe (order number read from the store's thank-you page).
         cur.execute(f"""
@@ -1954,7 +1976,7 @@ class Database:
                            keywords: Optional[list[str]] = None,
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
-                           price_state: str = "", found_via: str = "") -> tuple[str, list]:
+                           price_state: str = "", found_via: str = "", pixel_network: bool = False) -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -1962,6 +1984,11 @@ class Database:
         if found_via:
             where.append(f"found_via = {p}")
             params.append(found_via)
+
+        if pixel_network:
+            # Stores sharing a Facebook / TikTok pixel with another store
+            # (platform pixels, on more than PLATFORM_MAX stores, left out).
+            where.append(f"store_domain IN ({self._PIXEL_NETWORK_SQL})")
 
         # 'dz' is the default Arabic bank; 'global' is the foreign side tab.
         market = str(market or "dz").strip().lower()
@@ -1984,9 +2011,18 @@ class Database:
 
         if stores_only:
             where.append("store_domain != '' AND store_domain IS NOT NULL")
-        if page_id:
+        if page_id and store_domain:
+            # Quick filter "page + store": everything of this advertiser.
+            where.append(f"(page_id = {p} OR store_domain = {p} OR query IN ({p}, {p}))")
+            params.extend([page_id, store_domain, page_id, store_domain])
+        elif page_id:
             where.append(f"(page_id = {p} OR query = {p})")
             params.extend([page_id, page_id])
+        elif store_domain and "," in store_domain:
+            # A pixel network: several stores of one advertiser.
+            doms = [d.strip() for d in store_domain.split(",") if d.strip()][:80]
+            where.append(f"store_domain IN ({', '.join([p] * len(doms))})")
+            params.extend(doms)
         elif store_domain:
             where.append(f"(store_domain = {p} OR query = {p})")
             params.extend([store_domain, store_domain])
@@ -2074,7 +2110,7 @@ class Database:
                 keywords: Optional[list[str]] = None,
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
-                price_state: str = "", found_via: str = "") -> list[dict]:
+                price_state: str = "", found_via: str = "", pixel_network: bool = False) -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2084,7 +2120,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via,
+            found_via=found_via, pixel_network=pixel_network,
         )
 
         order_map = {
@@ -2944,7 +2980,7 @@ class Database:
                   keywords: Optional[list[str]] = None,
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
-                  found_via: str = "") -> int:
+                  found_via: str = "", pixel_network: bool = False) -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2953,7 +2989,7 @@ class Database:
             target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
-            found_via=found_via,
+            found_via=found_via, pixel_network=pixel_network,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -2962,7 +2998,7 @@ class Database:
                        target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
-                       found_via=found_via)
+                       found_via=found_via, pixel_network=pixel_network)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.
@@ -4914,6 +4950,278 @@ class Database:
                 last_error_short=(s.get("last_error") or "")[:160],
             ))
         return out
+
+    # ── store pixels ──────────────────────────────────────────────────────
+    _PIXEL_NETWORK_SQL = (
+        "SELECT a.domain FROM store_pixels a "
+        "JOIN store_pixels b ON b.kind = a.kind AND b.pixel_id = a.pixel_id AND b.domain <> a.domain "
+        "JOIN pixel_scans pa ON pa.domain = a.domain AND pa.status = 'found' "
+        "JOIN pixel_scans pb ON pb.domain = b.domain AND pb.status = 'found' "
+        "WHERE a.kind IN ('fb', 'tt') AND a.pixel_id NOT IN ("
+        "SELECT pixel_id FROM store_pixels GROUP BY pixel_id HAVING COUNT(*) > 20)")
+
+    _PIXEL_DONE = ("found", "none", "shared")
+
+    def pixel_scan_candidates(self, limit: int = 40, now: Optional[datetime] = None) -> list[str]:
+        """Stores whose pixels are due: never read first (most active ads
+        first), then reads older than 14 days, failed ones after 3 days."""
+        import pixels as px
+        p = self._ph()
+        now = now or datetime.now(timezone.utc)
+        recheck = (now - timedelta(days=px.RECHECK_DAYS)).isoformat()
+        retry = (now - timedelta(days=px.RETRY_DAYS)).isoformat()
+        done = ", ".join(f"'{x}'" for x in self._PIXEL_DONE)
+        rows = self._query(
+            f"SELECT m.store_domain AS d, SUM(m.is_active) AS act, MAX(ps.domain) AS seen "
+            f"FROM meta_ads m LEFT JOIN pixel_scans ps ON ps.domain = m.store_domain "
+            f"WHERE m.store_domain IS NOT NULL AND m.store_domain <> '' "
+            f"AND (m.market IS NULL OR m.market = 'dz') "
+            f"AND (ps.domain IS NULL OR (ps.status IN ({done}) AND ps.checked_at < {p}) "
+            f"OR (ps.status NOT IN ({done}) AND ps.checked_at < {p})) "
+            f"GROUP BY m.store_domain "
+            f"ORDER BY CASE WHEN MAX(ps.domain) IS NULL THEN 0 ELSE 1 END, SUM(m.is_active) DESC "
+            f"LIMIT {int(limit) * 2}", (recheck, retry))
+        out = [r["d"] for r in rows if not is_big_marketplace(r["d"])]
+        return out[:int(limit)]
+
+    def pixel_scan_urls(self, domain: str, n: int = 2) -> list[str]:
+        """Latest product links of a store, one per Facebook page (so a host
+        shared by many merchants shows two different owners)."""
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+        p = self._ph()
+        rows = self._query(
+            f"SELECT page_id, link_url FROM meta_ads WHERE store_domain = {p} "
+            f"AND link_url LIKE {p} ORDER BY is_active DESC, collected_at DESC LIMIT 60", (domain, "http%"))
+        out, pages = [], set()
+        for r in rows:
+            pid = str(r.get("page_id") or "")
+            if pid in pages:
+                continue
+            try:
+                parts = urlsplit(str(r["link_url"]).strip())
+                q = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                     if not k.lower().startswith(("utm_", "fbclid", "gclid", "ttclid"))]
+                url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(q), ""))
+            except ValueError:
+                continue
+            pages.add(pid)
+            out.append(url)
+            if len(out) >= n:
+                break
+        return out
+
+    def save_pixel_scan(self, domain: str, status: str, pixels: dict, url: str = "", detail: str = "") -> None:
+        """Store one store's read. A failed read keeps the pixels known before."""
+        p = self._ph()
+        now = _now()
+        self._execute(
+            f"INSERT INTO pixel_scans (domain, status, checked_at, url, detail) VALUES ({p},{p},{p},{p},{p}) "
+            f"ON CONFLICT (domain) DO UPDATE SET status = excluded.status, checked_at = excluded.checked_at, "
+            f"url = excluded.url, detail = excluded.detail",
+            (domain, status, now, (url or "")[:500], (detail or "")[:200]))
+        if status not in self._PIXEL_DONE:
+            return
+        keep = {(k, str(i)) for k, ids in (pixels or {}).items() for i in ids}
+        for r in self._query(f"SELECT kind, pixel_id FROM store_pixels WHERE domain = {p}", (domain,)):
+            if (r["kind"], r["pixel_id"]) not in keep:
+                self._execute(f"DELETE FROM store_pixels WHERE domain = {p} AND kind = {p} AND pixel_id = {p}",
+                              (domain, r["kind"], r["pixel_id"]))
+        for kind, pid in sorted(keep):
+            self._execute(
+                f"INSERT INTO store_pixels (domain, kind, pixel_id, first_seen, last_seen) VALUES ({p},{p},{p},{p},{p}) "
+                f"ON CONFLICT (domain, kind, pixel_id) DO UPDATE SET last_seen = excluded.last_seen",
+                (domain, kind, pid, now, now))
+
+    def _pixel_links(self) -> tuple[dict, dict]:
+        """(pixel -> domains, domain -> pixels) for stores that may be linked
+        (hosts shared by many merchants left out)."""
+        rows = self._query(
+            "SELECT sp.domain, sp.kind, sp.pixel_id FROM store_pixels sp "
+            "JOIN pixel_scans ps ON ps.domain = sp.domain WHERE ps.status = 'found'")
+        by_pixel: dict = {}
+        by_domain: dict = {}
+        import pixels as px
+        for r in rows:
+            key = (r["kind"], r["pixel_id"])
+            if key[0] not in px.LINK_KINDS:
+                continue
+            by_pixel.setdefault(key, set()).add(r["domain"])
+            by_domain.setdefault(r["domain"], set()).add(key)
+        return by_pixel, by_domain
+
+    @staticmethod
+    def _pixel_is_platform(key: tuple, domains: set) -> bool:
+        import pixels as px
+        return len(domains) > px.PLATFORM_MAX.get(key[0], 20)
+
+    def _store_stats(self, domains: list[str]) -> dict:
+        if not domains:
+            return {}
+        p = self._ph()
+        out = {}
+        for i in range(0, len(domains), 200):
+            chunk = domains[i:i + 200]
+            rows = self._query(
+                f"SELECT store_domain AS d, COUNT(*) AS ads, SUM(is_active) AS active, "
+                f"MIN(first_seen) AS first_seen, MAX(collected_at) AS last_seen FROM meta_ads "
+                f"WHERE store_domain IN ({', '.join([p] * len(chunk))}) "
+                f"AND (market IS NULL OR market = 'dz') GROUP BY store_domain", tuple(chunk))
+            for r in rows:
+                out[r["d"]] = r
+        pages: dict = {}
+        for i in range(0, len(domains), 200):
+            chunk = domains[i:i + 200]
+            for r in self._query(
+                    f"SELECT store_domain AS d, page_id, MAX(page_name) AS name, COUNT(*) AS c FROM meta_ads "
+                    f"WHERE store_domain IN ({', '.join([p] * len(chunk))}) AND page_id IS NOT NULL "
+                    f"AND page_id <> '' GROUP BY store_domain, page_id", tuple(chunk)):
+                pages.setdefault(r["d"], []).append({"page_id": r["page_id"], "name": r["name"] or "", "ads": int(r["c"])})
+        for d, ps in pages.items():
+            out.setdefault(d, {"d": d})["pages"] = sorted(ps, key=lambda x: -x["ads"])[:5]
+        return out
+
+    def pixel_network(self, domain: str, max_stores: int = 60) -> dict:
+        """The stores tied to ``domain`` by a shared pixel (following the
+        chain: A-B by one pixel, B-C by another), with their ad counts."""
+        domain = (domain or "").strip().lower()
+        p = self._ph()
+        scan = self._query_one(f"SELECT status, checked_at, url, detail FROM pixel_scans WHERE domain = {p}",
+                               (domain,))
+        by_pixel, by_domain = self._pixel_links()
+        own = [{"kind": k, "pixel_id": i} for k, i in sorted(
+            (r["kind"], r["pixel_id"]) for r in self._query(
+                f"SELECT kind, pixel_id FROM store_pixels WHERE domain = {p}", (domain,)))]
+        seen = {domain}
+        via: dict = {}
+        frontier = [domain] if (scan or {}).get("status") == "found" else []
+        while frontier and len(seen) < max_stores:
+            nxt = []
+            for d in frontier:
+                for key in by_domain.get(d, ()):
+                    doms = by_pixel.get(key, set())
+                    if self._pixel_is_platform(key, doms):
+                        continue
+                    for o in sorted(doms):
+                        if o not in seen and len(seen) < max_stores:
+                            seen.add(o)
+                            via[o] = key
+                            nxt.append(o)
+            frontier = nxt
+        import pixels as px
+        keys = sorted({k for d in seen for k in by_domain.get(d, ())} | {(x["kind"], x["pixel_id"]) for x in own})
+        pixels_out = []
+        for key in keys:
+            doms = by_pixel.get(key, set())
+            pixels_out.append({"kind": key[0], "pixel_id": key[1], "count": len(doms), "links": key[0] in px.LINK_KINDS,
+                               "platform": self._pixel_is_platform(key, doms),
+                               "domains": sorted(doms & seen)})
+        stats = self._store_stats(sorted(seen))
+        scans = {}
+        if seen:
+            ss = sorted(seen)
+            for r in self._query(f"SELECT domain, status, checked_at FROM pixel_scans "
+                                 f"WHERE domain IN ({', '.join([p] * len(ss))})", tuple(ss)):
+                scans[r["domain"]] = r
+        stores = []
+        for d in seen:
+            st = stats.get(d, {})
+            key = via.get(d)
+            stores.append({"domain": d, "ads": int(st.get("ads") or 0), "active": int(st.get("active") or 0),
+                           "first_seen": st.get("first_seen") or "", "last_seen": st.get("last_seen") or "",
+                           "pages": st.get("pages", []), "self": d == domain,
+                           "via": {"kind": key[0], "pixel_id": key[1]} if key else None,
+                           "scan_status": (scans.get(d) or {}).get("status", "")})
+        stores.sort(key=lambda x: (not x["self"], -x["active"], -x["ads"]))
+        return {"domain": domain, "scan": scan, "pixels": pixels_out, "stores": stores}
+
+    def pixel_networks(self, limit: int = 50, min_stores: int = 2) -> dict:
+        """Advertiser networks: groups of stores joined by shared pixels,
+        biggest (active ads) first, plus scan coverage counters."""
+        by_pixel, by_domain = self._pixel_links()
+        parent: dict = {}
+
+        def find(x):
+            while parent.get(x, x) != x:
+                parent[x] = parent.get(parent[x], parent[x])
+                x = parent[x]
+            return x
+
+        for key, doms in by_pixel.items():
+            if len(doms) < 2 or self._pixel_is_platform(key, doms):
+                continue
+            ds = sorted(doms)
+            for d in ds:
+                parent.setdefault(d, d)
+            for o in ds[1:]:
+                a, b = find(ds[0]), find(o)
+                if a != b:
+                    parent[b] = a
+        groups: dict = {}
+        for d in parent:
+            groups.setdefault(find(d), set()).add(d)
+        clusters = [sorted(g) for g in groups.values() if len(g) >= min_stores]
+        all_doms = sorted({d for g in clusters for d in g})
+        stats = self._store_stats(all_doms)
+        out = []
+        for g in clusters:
+            keys = sorted({k for d in g for k in by_domain.get(d, ())
+                           if len(by_pixel.get(k, set()) & set(g)) >= 2})
+            stores = sorted(({"domain": d, "ads": int((stats.get(d) or {}).get("ads") or 0),
+                              "active": int((stats.get(d) or {}).get("active") or 0),
+                              "first_seen": (stats.get(d) or {}).get("first_seen") or "",
+                              "pages": (stats.get(d) or {}).get("pages", [])[:2]} for d in g),
+                            key=lambda x: (-x["active"], -x["ads"]))
+            out.append({"stores": stores, "pixels": [{"kind": k, "pixel_id": i} for k, i in keys],
+                        "ads": sum(s["ads"] for s in stores), "active": sum(s["active"] for s in stores),
+                        "newest": max((s["first_seen"] for s in stores), default="")})
+        out.sort(key=lambda c: (-c["active"], -len(c["stores"]), -c["ads"]))
+        cov = {r["status"]: int(r["c"]) for r in self._query(
+            "SELECT status, COUNT(*) AS c FROM pixel_scans GROUP BY status")}
+        total = self._query_one(
+            "SELECT COUNT(DISTINCT store_domain) AS c FROM meta_ads WHERE store_domain IS NOT NULL "
+            "AND store_domain <> '' AND (market IS NULL OR market = 'dz')") or {}
+        return {"networks": out[:int(limit)], "count": len(out),
+                "coverage": {"stores": int(total.get("c") or 0), "scanned": sum(cov.values()), **cov}}
+
+    def competitor_store_domains(self) -> dict:
+        """{store domain: competitor label} of the admin's followed competitors
+        (store competitors, and the stores page competitors advertise)."""
+        p = self._ph()
+        out: dict = {}
+        for c in self.alert_competitors():
+            if c["type"] == "domain":
+                out[c["value"]] = c["label"]
+            else:
+                for r in self._query(f"SELECT DISTINCT store_domain FROM meta_ads WHERE page_id = {p} "
+                                     f"AND store_domain IS NOT NULL AND store_domain <> ''", (c["value"],)):
+                    out.setdefault(r["store_domain"], c["label"])
+        return out
+
+    def pixel_neighbors(self, domain: str) -> set:
+        """Stores sharing a Facebook / TikTok pixel with ``domain`` directly
+        (one small query; the full chain is ``pixel_network``)."""
+        p = self._ph()
+        rows = self._query(
+            f"SELECT DISTINCT o.domain FROM store_pixels me JOIN store_pixels o "
+            f"ON o.kind = me.kind AND o.pixel_id = me.pixel_id AND o.domain <> me.domain "
+            f"JOIN pixel_scans ps ON ps.domain = o.domain AND ps.status = 'found' "
+            f"WHERE me.domain = {p} AND me.kind IN ('fb', 'tt')", (domain,))
+        return {r["domain"] for r in rows}
+
+    def requeue_shared_pixel_scans(self) -> int:
+        """Read again the stores the old shared-host rule set aside (it only
+        ever caught single merchants using a pixel per product). Once."""
+        if self.get_settings().get("pixel_shared_rule") == "3":
+            return 0
+        rows = self._query("SELECT COUNT(*) AS c FROM pixel_scans WHERE status = 'shared'")
+        self._execute("UPDATE pixel_scans SET checked_at = '' WHERE status = 'shared'")
+        self.set_setting("pixel_shared_rule", "3")
+        return int((rows[0] if rows else {}).get("c") or 0)
+
+    def store_first_seen(self, domain: str) -> str:
+        row = self._query_one(f"SELECT MIN(first_seen) AS f FROM meta_ads WHERE store_domain = {self._ph()}",
+                              (domain,))
+        return str((row or {}).get("f") or "")
 
     def lf_due_stores(self, now: Optional[datetime] = None) -> list[dict]:
         """Enabled stores whose interval elapsed (auto-probe scheduler).

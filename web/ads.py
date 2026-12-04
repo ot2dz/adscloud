@@ -74,7 +74,7 @@ def api_ads():
         target_id=target_id_val, user_id=_scope_user_id(),
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
-        found_via=found_via,
+        found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":
@@ -130,6 +130,8 @@ def api_ads_group():
 # Few request threads exist: videos may never take all of them.
 _VIDEO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("VIDEO_STREAMS", "4") or 4))
 _VIDEO_TYPES = ("video/", "image/", "audio/")
+_VIDEO_MAX_HOPS = 3
+_REDIRECTS = (301, 302, 303, 307, 308)
 
 
 def _video_url_ok(raw: str) -> bool:
@@ -157,6 +159,8 @@ def api_video():
     if not _VIDEO_SLOTS.acquire(blocking=False):
         return jsonify({"error": "too many videos"}), 503, {"Retry-After": "3"}
 
+    from urllib.parse import urljoin
+
     from curl_cffi import requests as creq
     up_headers = {}
     rng = request.headers.get("Range")
@@ -165,8 +169,19 @@ def api_video():
     upstream = None
     handed_over = False
     try:
-        upstream = creq.get(raw, impersonate="chrome", timeout=90, stream=True,
-                            headers=up_headers, allow_redirects=False)
+        # Meta now answers regional links with a 302 to another fbcdn node:
+        # follow a few hops by hand, each one checked against the allow-list.
+        url = raw
+        for hop in range(_VIDEO_MAX_HOPS + 1):
+            upstream = creq.get(url, impersonate="chrome", timeout=90, stream=True,
+                                headers=up_headers, allow_redirects=False)
+            if upstream.status_code not in _REDIRECTS:
+                break
+            nxt = urljoin(url, upstream.headers.get("Location") or "")
+            if hop == _VIDEO_MAX_HOPS or not _video_url_ok(nxt):
+                return jsonify({"error": "redirect not allowed"}), 502
+            upstream.close()
+            url = nxt
         if upstream.status_code not in (200, 206):
             return jsonify({"error": f"upstream {upstream.status_code}"}), 502
         ctype = (upstream.headers.get("Content-Type") or "video/mp4").split(";")[0].strip().lower()

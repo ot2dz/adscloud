@@ -808,6 +808,38 @@ def sales_probe_loop() -> None:
         time.sleep(SALES_PROBE_EVERY_SEC)
 
 
+PIXEL_SCAN_EVERY_SEC = float(os.environ.get("PIXEL_SCAN_EVERY_SEC", "300") or 300)
+
+
+def _pixel_scan_enabled() -> bool:
+    raw = str(db.get_settings().get("pixel_scan_enabled") or "true").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def pixel_scan_loop() -> None:
+    """Read store pixels in small batches (plain page fetches of the stores
+    themselves, never Meta), so every store gets read and re-read in time."""
+    import pixels
+    time.sleep(90)
+    try:
+        n = db.requeue_shared_pixel_scans()
+        if n:
+            logger.info("pixel scan: %s shared-host stores queued again", n)
+    except Exception:
+        logger.exception("pixel requeue failed")
+    while True:
+        try:
+            if _pixel_scan_enabled():
+                counts = pixels.scan_batch(db)
+                if counts:
+                    db.set_setting("pixel_scan_last", json.dumps(
+                        {"at": datetime.now(timezone.utc).isoformat(), **counts}))
+                    logger.info("pixel scan: %s", counts)
+        except Exception:
+            logger.exception("pixel scan loop failed")
+        time.sleep(PIXEL_SCAN_EVERY_SEC)
+
+
 def start_background_threads() -> None:
     global _bg_started
     if _bg_started:
@@ -863,6 +895,8 @@ def start_background_threads() -> None:
         except Exception:
             pass
     threading.Thread(target=sales_probe_loop, daemon=True).start()
+    if _auto_schedule_enabled() and os.environ.get("PIXEL_SCAN", "on").strip().lower() not in ("0", "off", "false", "no"):
+        threading.Thread(target=pixel_scan_loop, daemon=True).start()
 
 
 
