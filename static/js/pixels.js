@@ -32,7 +32,50 @@ function closePixelModal() {
   if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
 }
 
+// A pixel / tag id typed in the lookup box: every store carrying it.
+function looksLikePixelId(v) {
+  return /^(\d{12,17}|[A-Z0-9]{16,24}|(GTM|G|AW)-[A-Z0-9]{4,12})$/.test(String(v || '').trim().toUpperCase())
+    && !String(v).includes('.');
+}
+
+async function openPixelSearch(pid) {
+  pid = String(pid || '').trim().toUpperCase();
+  const m = document.getElementById('pixel-modal');
+  document.getElementById('pixel-modal-title').textContent = `🔎 المتاجر التي تستعمل البيكسل ${pid}`;
+  const body = document.getElementById('pixel-modal-body');
+  body.innerHTML = '<div class="py-10 text-center text-slate-500 font-bold text-sm">… جاري البحث</div>';
+  m.classList.remove('hidden'); m.classList.add('flex');
+  let d;
+  try {
+    const r = await fetch('/api/pixels/search?pixel=' + encodeURIComponent(pid));
+    d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+  } catch (e) {
+    body.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold text-sm">تعذّر البحث: ${escT(e.message)}</div>`;
+    return;
+  }
+  const stores = d.stores || [];
+  if (!stores.length) {
+    body.innerHTML = `<div class="py-10 text-center text-slate-500 font-bold text-sm">لم نجد هذا البيكسل في أي متجر قُرئ حتى الآن.</div>`;
+    return;
+  }
+  const kind = PIXEL_KIND[d.kind] || d.kind;
+  const all = stores.map(s => s.domain);
+  const parts = [`<div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-[#eef6ff]">
+      <span class="text-xs font-bold text-[#102a56]">${escT(kind)} · <b class="num">${stores.length}</b> متجر ·
+        <span class="num">${stores.reduce((a, s) => a + s.active, 0)}</span> إعلان نشط</span>
+      ${all.length <= 80 ? `<button type="button" data-domains="${escT(all.join(','))}" data-label="بيكسل ${escT(d.pixel_id)} (${all.length} متجر)" onclick="filterPixelNetwork(this)"
+        class="text-xs px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#123E85] text-white font-bold">📢 عرض كل إعلاناتها</button>` : ''}</div>`];
+  if (d.platform) {
+    parts.push(`<div class="px-5 py-2 text-[11px] text-amber-700 bg-amber-50 border-b border-slate-100">
+      ⚠️ هذا البيكسل في متاجر كثيرة جداً: غالباً بيكسل منصة أو وكالة، وليس مالكاً واحداً.</div>`);
+  }
+  parts.push(`<div class="divide-y divide-slate-100">${stores.map(s => pixelStoreRow({ ...s, self: false, via: null })).join('')}</div>`);
+  body.innerHTML = parts.join('');
+}
+
 async function openPixelNetwork(domain) {
+  if (looksLikePixelId(domain)) return openPixelSearch(domain);
   domain = String(domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
   if (!domain) return;
   if (typeof pauseCardVideos === 'function') pauseCardVideos();

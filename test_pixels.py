@@ -150,6 +150,24 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(db.count_ads(stores_only=True, pixel_network=True), 2)
         self.assertEqual(db.count_ad_groups(stores_only=True, pixel_network=True), 2)
 
+    def test_search_stores_by_exact_pixel(self):
+        for i, d in enumerate(("a.dz", "b.dz", "c.dz")):
+            db.save_ad(_ad(f"ad{i}", d, active=d != "c.dz"), query="x")
+        self._scan("a.dz", fb=[FB1])
+        self._scan("b.dz", fb=[FB1, FB2])
+        self._scan("c.dz", fb=[FB2])
+        res = db.stores_by_pixel(FB1)
+        self.assertEqual((res["kind"], [s["domain"] for s in res["stores"]]), ("fb", ["a.dz", "b.dz"]))
+        self.assertFalse(res["platform"])
+        self.assertEqual(db.stores_by_pixel("123456789012345")["stores"], [])
+        import app as webapp
+        from werkzeug.security import generate_password_hash
+        db.create_user("s@test.localhost", generate_password_hash("pw-123456"), role="user")
+        c = webapp.app.test_client()
+        c.post("/api/auth/login", json={"email": "s@test.localhost", "password": "pw-123456"})
+        self.assertEqual(c.get(f"/api/pixels/search?pixel={FB2}").get_json()["stores"][0]["domain"], "b.dz")
+        self.assertEqual(c.get("/api/pixels/search?pixel=x' OR 1=1").status_code, 400)
+
     def test_network_filter_lists_ads_of_all_stores(self):
         for i, d in enumerate(("a.dz", "b.dz", "z.dz")):
             db.save_ad(_ad(f"ad{i}", d), query="x")

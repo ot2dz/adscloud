@@ -5223,6 +5223,28 @@ class Database:
         return {"networks": out[:int(limit)], "count": len(out),
                 "coverage": {"stores": int(total.get("c") or 0), "scanned": sum(cov.values()), **cov}}
 
+    def stores_by_pixel(self, pixel_id: str) -> dict:
+        """Every store carrying one exact pixel / tag id, with its ad counts."""
+        pid = str(pixel_id or "").strip()
+        p = self._ph()
+        rows = self._query(
+            f"SELECT sp.domain, sp.kind, sp.first_seen, sp.last_seen, ps.status, ps.checked_at "
+            f"FROM store_pixels sp LEFT JOIN pixel_scans ps ON ps.domain = sp.domain "
+            f"WHERE sp.pixel_id = {p} ORDER BY sp.domain", (pid,))
+        stats = self._store_stats(sorted({r["domain"] for r in rows}))
+        stores = []
+        for r in rows:
+            st = stats.get(r["domain"], {})
+            stores.append({"domain": r["domain"], "kind": r["kind"], "scan_status": r.get("status") or "",
+                           "pixel_seen": r.get("last_seen") or "", "ads": int(st.get("ads") or 0),
+                           "active": int(st.get("active") or 0), "first_seen": st.get("first_seen") or "",
+                           "pages": st.get("pages", [])})
+        stores.sort(key=lambda x: (-x["active"], -x["ads"]))
+        import pixels as px
+        kind = stores[0]["kind"] if stores else ""
+        return {"pixel_id": pid, "kind": kind, "stores": stores,
+                "platform": bool(kind) and len(stores) > px.PLATFORM_MAX.get(kind, 20)}
+
     def competitor_store_domains(self) -> dict:
         """{store domain: competitor label} of the admin's followed competitors
         (store competitors, and the stores page competitors advertise)."""

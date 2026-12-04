@@ -53,6 +53,17 @@ def api_pixel_scan():
                     "detail": res.get("detail", ""), "network": db.pixel_network(d)})
 
 
+@bp.route("/api/pixels/search")
+@login_required
+def api_pixel_search():
+    """Stores using one exact pixel id (Facebook / TikTok) or Google tag."""
+    import re
+    pid = (request.args.get("pixel") or "").strip().upper()
+    if not re.fullmatch(r"\d{12,17}|[A-Z0-9]{16,24}|(?:GTM|G|AW)-[A-Z0-9]{4,12}", pid):
+        return jsonify({"error": "pixel id required"}), 400
+    return jsonify(db.stores_by_pixel(pid))
+
+
 @bp.route("/api/pixels/networks")
 @login_required
 def api_pixel_networks():
