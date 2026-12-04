@@ -59,6 +59,14 @@
           title="اعرض فقط إعلانات المتاجر التي تشترك في نفس بيكسل فيسبوك أو تيك توك مع متجر آخر (نفس المالك)"
           class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-2 text-xs font-bold text-slate-700 shrink-0 hover:bg-[#eef6ff]">🕸️ متاجر بنفس البيكسل</button>
 
+        <div class="flex items-center gap-1 shrink-0" title="اكتب رقم بيكسل فيسبوك أو تيك توك (أو دومين متجر) لترى كل المتاجر التي تستعمله">
+          <input id="pixel-search-ads" type="text" placeholder="🔎 رقم بيكسل أو دومين…" dir="ltr"
+            class="w-48 px-3 py-2 rounded-lg border border-[#b7c9e2] bg-white text-xs font-mono"
+            onkeydown="if (event.key === 'Enter') openPixelNetwork(this.value)">
+          <button type="button" onclick="openPixelNetwork(document.getElementById('pixel-search-ads').value)"
+            class="text-xs px-3 py-2 rounded-lg bg-[#174EA6] hover:bg-[#123E85] text-white font-bold">بحث بيكسل</button>
+        </div>
+
         <button type="button" id="filters-toggle" onclick="toggleFiltersPanel()"
           class="px-3 py-2 rounded-lg border border-[#cfe0f5] bg-white text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff] flex items-center gap-1.5 shrink-0">
           ⚙️ الفلاتر <span id="filters-count" class="hidden num px-1.5 rounded bg-[#e8f1ff] text-[10px]">0</span> ▾
