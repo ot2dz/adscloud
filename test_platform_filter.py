@@ -111,6 +111,13 @@ class HtmlPlatformTest(unittest.TestCase):
         self.assertEqual(html_platform('<script src="https://cdn.youcan.shop/a.js"></script>'), "YouCan")
         self.assertEqual(html_platform('<div class="flexdz-store"></div>'), "FlexDZ")
 
+    def test_lightfunnels_custom_domain_store(self):
+        # Markers seen on bxrrt.com (a custom domain on LightFunnels).
+        page = '<body><div id="portalForBuilder"></div><div id="lfTracking"></div>' \
+               '<img class="lf-f-img"><link href="/lf-fonts/g/l/font"></body>'
+        self.assertEqual(html_platform(page), "LightFunnels")
+        self.assertEqual(html_platform('<div id="lfTracking"></div>'), "LightFunnels")
+
     def test_plain_page_has_no_platform(self):
         self.assertEqual(html_platform("<html><body>boutique</body></html>"), "")
         self.assertEqual(html_platform(""), "")

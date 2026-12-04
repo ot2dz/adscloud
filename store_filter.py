@@ -202,6 +202,11 @@ HTML_PLATFORM_RULES = (
         r"youcan", r"cdn\.youcan", r"youcan\.shop", r"youcan\.store", r"youcan\.app",
         r"youcan-pay", r"youcanjs",
     )),
+    # LightFunnels: custom-domain stores (e.g. bxrrt.com). Checked on a live product
+    # page and on the platform's own "set a default funnel" page: all four present.
+    ("LightFunnels", (
+        r'id="lfTracking"', r'id="portalForBuilder"', r"lf-f-img", r"/lf-fonts/",
+    )),
     ("FlexDZ", (
         r"flexdz", r"cdn\.flexdz", r"flexdz\.(?:com|app|shop|store)", r"flex-dz", r"flexdz-store",
     )),
