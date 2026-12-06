@@ -25,6 +25,7 @@ def _fixture_html() -> str:
         "state": {"checkout": {"body": [{"price_bundle": None, "variants": [{"id": 4301579665, "quantity": 1}]}],
                                "currency": "DZD"}},
         "payment_methods": [{"uid": "pg_1", "value": "cod", "label": "Cash on Delivery"}],
+        "channel": {"enable_otp": False, "type": {"funnel": {"_id": 623188}}},
         "events": "CODE_BLOB",
         "visitor": {"country": "DZ"},
     }
@@ -100,6 +101,65 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(cfg["variant_id"], 4301579665)
         self.assertEqual(cfg["gateway_uid"], "pg_1")
         self.assertEqual(cfg["button"], {"id": "btn-1", "iref": "AAA%3D"})
+        self.assertEqual(cfg["cookie_prefix"], "lf_623188_")
+
+    def test_seeds_storefront_cookies_with_numeric_funnel_prefix(self):
+        cfg = st.parse_store(_fixture_html(), "https://store.myecomsite.net/Ni_Gfoeo4")
+
+        class Sink:
+            def __init__(self):
+                self.saved = {}
+                self.cookies = self
+
+            def set(self, name, value, **kw):
+                self.saved[name] = value
+
+        sink = Sink()
+        st._seed_cookies(sink, cfg)
+        self.assertIn("lf_623188_cart", sink.saved)
+        self.assertIn("lf_623188_orderBumps", sink.saved)
+
+    def test_checkout_form_fills_required_address_fields(self):
+        # some storefronts reject COD with "الحقل عنوان السطر 1 مطلوب"
+        # or "الحقل الاسم الأخير مطلوب".
+        cfg = st.parse_store(_fixture_html(), "https://store.myecomsite.net/Ni_Gfoeo4")
+        form = st._checkout_form(cfg, st.fake_profile(cfg["country"]),
+                                 {"state": "Alger", "city": "Alger", "rate_id": None})
+        self.assertTrue(form["shipping_address"]["line1"])
+        self.assertTrue(form["billing_address"]["line1"])
+        self.assertTrue(form["shipping_address"]["zip"])
+        self.assertTrue(form["last_name"])
+        self.assertTrue(form["shipping_address"]["last_name"])
+
+    def test_dz_phone_has_no_leading_zero(self):
+        # "+213 0X..." is refused by several storefronts
+        for _ in range(20):
+            phone = st.fake_profile("DZ")["phone"]
+            self.assertEqual(len(phone), 9)
+            self.assertIn(phone[0], "567")
+
+    def test_flat_shipping_zone_exposes_its_id(self):
+        class FakeResp:
+            status_code = 200
+            payload = {"data": {"shipping_regions": [
+                {"id": "zone-1", "region": "Alger", "cost": 400,
+                 "custom_shipping_rates": None,
+                 "cities": [{"city": "Kouba", "id": "city-1"}]},
+            ]}}
+
+            def json(self):
+                return self.payload
+
+        class Sink:
+            @staticmethod
+            def post(*a, **k):
+                return FakeResp()
+
+        cfg = {"host": "h", "code": "c", "url": "u", "country": "DZ"}
+        got = st._pick_shipping(Sink(), cfg)
+        self.assertIsNone(got["rate_id"])
+        self.assertEqual(got["zone_id"], "zone-1")
+        self.assertEqual(got["city_id"], "city-1")
 
     def test_rejects_non_lightfunnels(self):
         with self.assertRaises(st.NotLightfunnels):
@@ -151,9 +211,12 @@ class ProbeTest(unittest.TestCase):
 
     def test_cooldown_is_reported(self):
         sess = FakeSession(_fixture_html(), cooldown=True)
-        with self.assertRaises(st.CooldownError):
+        with self.assertRaises(st.CooldownError) as ctx:
             st.probe("https://store.myecomsite.net/Ni_Gfoeo4", session=sess,
                      solver=lambda ch: {"token": "t"})
+        # the cause must reach the UI/logs: store key + pipeline stage
+        self.assertEqual(ctx.exception.key, "errors.cod_order_too_soon")
+        self.assertEqual(ctx.exception.stage, "تنفيذ الطلب (checkoutExecute)")
 
 
 class OtpTest(unittest.TestCase):
@@ -323,6 +386,28 @@ class ApiTest(unittest.TestCase):
     def test_requires_login(self):
         c = self.app.test_client()
         self.assertEqual(c.get("/api/sales/overview").status_code, 401)
+
+    def test_failed_probe_keeps_a_readable_reason(self):
+        """The admin UI/log must show the stage and the storefront's error key."""
+        from unittest import mock
+        import web.sales as sales_web
+        sid = db.add_lf_store(store_host="diag.myecomsite.net",
+                              product_url="https://diag.myecomsite.net/P",
+                              account_id="1", enabled=1)
+        err = st.CooldownError("too soon", key="errors.cod_order_too_soon",
+                               stage="تنفيذ الطلب (checkoutExecute)")
+        with mock.patch("web.sales.sales_tracker.probe", side_effect=err):
+            res = sales_web.probe_store(db.get_lf_store(sid))
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["code"], "cooldown")
+        row = db.get_lf_store(sid)
+        self.assertEqual(row["last_probe_status"], "cooldown")
+        self.assertIn("cod_order_too_soon", row["last_error"])
+        self.assertIn("تنفيذ الطلب", row["last_error"])
+
+        c = self._client()
+        probes = c.get(f"/api/sales/admin/stores/{sid}/probes?days=7").get_json()["probes"]
+        self.assertTrue(any("cod_order_too_soon" in (p.get("error") or "") for p in probes))
 
     def test_rejects_non_lightfunnels(self):
         c = self._client()

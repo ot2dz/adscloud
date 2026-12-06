@@ -84,7 +84,15 @@ query shipping_regions($countryCode: String!){
 
 class SalesTrackError(Exception):
     """A probe failed. ``code`` is a stable key for the UI/logs."""
+
     code = "error"
+
+    def __init__(self, message: str = "", *, key: str = "", stage: str = ""):
+        super().__init__(message)
+        # ``key``: the storefront's own GraphQL error key (e.g.
+        # errors.cod_order_too_soon), ``stage``: the pipeline step that failed.
+        self.key = key
+        self.stage = stage
 
 
 class NotLightfunnels(SalesTrackError):
@@ -212,17 +220,24 @@ def parse_store(html: str, url: str) -> dict:
     button = _find_buy_button(tree)
     currency = str(checkout.get("currency") or data.get("currency") or "")
     country = ((data.get("visitor") or {}).get("country") or DEFAULT_COUNTRY)
-    otp_required = bool((data.get("channel") or {}).get("enable_otp"))
+    channel = data.get("channel") if isinstance(data.get("channel"), dict) else {}
+    channel_type = channel.get("type") if isinstance(channel.get("type"), dict) else {}
+    funnel_meta = channel_type.get("funnel") if isinstance(channel_type.get("funnel"), dict) else {}
+    funnel_num = funnel_meta.get("_id")  # numeric id: the storefront cookie prefix
+    otp_required = bool(channel.get("enable_otp"))
 
     return {
         "host": host,
         "origin": f"{urlparse(url).scheme}://{host}",
         "url": url,
         "account_id": str(data["account"]["id"]),
-        "account_uid": str(data["account"].get("uid") or ""),
+        "account_uid": str(data["account"].get("uid")
+                           or ((data.get("channel") or {}).get("type") or {}).get("store", {}).get("account_uid")
+                           or ""),
         "account_name": str(data["account"].get("name") or "").strip(),
         "funnel_id": str(data.get("funnel", {}).get("id") or lf_funnel.get("id") or ""),
         "funnel_uid": str(data.get("funnel", {}).get("uid") or lf_funnel.get("uid") or ""),
+        "cookie_prefix": f"lf_{funnel_num}_" if funnel_num else "",
         "product_step_id": product_step.get("id"),
         "funnel_slug": funnel_slug,
         "thank_slug": str(thank_step.get("slug") or ""),
@@ -326,22 +341,25 @@ def _gql(session, host: str, code: str, query: str, variables: dict,
     r = session.post(f"https://{host}/api", json={"query": query, "variables": variables, "code": code},
                      headers=headers, timeout=timeout)
     if getattr(r, "status_code", 0) != 200:
-        raise ProbeError(f"HTTP {getattr(r, 'status_code', '?')} من {host}")
+        status = getattr(r, "status_code", "?")
+        raise ProbeError(f"HTTP {status} من {host}", key=f"http_{status}")
     try:
         payload = r.json()
     except Exception as exc:  # noqa: BLE001
-        raise ProbeError(f"رد غير صالح من {host}: {exc}") from exc
+        raise ProbeError(f"رد غير صالح من {host}: {exc}", key="bad_json") from exc
     errors = payload.get("errors") or []
     if errors:
-        keys = " ".join(str(e.get("key") or "") for e in errors)
+        keys = [str(e.get("key") or "") for e in errors]
+        joined = " ".join(keys)
+        key = next((k for k in keys if k), "")
         msg = "؛ ".join(str(e.get("message") or "") for e in errors) or "خطأ من المتجر"
-        if "cod_order_too_soon" in keys:
-            raise CooldownError(msg)
-        if "otp" in keys:
-            raise OtpRequired(msg)
-        if "captcha" in keys.lower() or "captcha" in msg.lower() or "verif" in msg.lower():
-            raise CaptchaError(msg)
-        raise ProbeError(msg)
+        if "cod_order_too_soon" in joined:
+            raise CooldownError(msg, key=key)
+        if "otp" in joined:
+            raise OtpRequired(msg, key=key)
+        if "captcha" in joined.lower() or "captcha" in msg.lower() or "verif" in msg.lower():
+            raise CaptchaError(msg, key=key)
+        raise ProbeError(msg, key=key)
     return payload.get("data") or {}
 
 
@@ -378,59 +396,78 @@ def _pick_shipping(session, cfg: dict, want_state: str = "", timeout: float = DE
         data = _gql(session, cfg["host"], cfg["code"], _SHIPPING_Q,
                     {"countryCode": cfg["country"]}, referer=cfg["url"], timeout=timeout)
     except SalesTrackError:
-        return {"state": want_state or "Alger", "city": "", "rate_id": None}
+        return {"state": want_state or "Alger", "city": "", "rate_id": None,
+                "zone_id": "", "city_id": "", "has_rates": False}
     regions = [r for r in (data.get("shipping_regions") or []) if isinstance(r, dict)]
     if not regions:
-        return {"state": want_state or "Alger", "city": "", "rate_id": None}
+        return {"state": want_state or "Alger", "city": "", "rate_id": None,
+                "zone_id": "", "city_id": "", "has_rates": False}
     region = None
     if want_state:
         region = next((r for r in regions if str(r.get("region") or "").lower() == want_state.lower()), None)
     region = region or next((r for r in regions if str(r.get("region") or "").lower() == "alger"), None) or regions[0]
     cities = [c for c in (region.get("cities") or []) if isinstance(c, dict)]
-    rate_id = None
     rates = [x for x in (region.get("custom_shipping_rates") or []) if isinstance(x, dict)]
-    if rates:
-        rate_id = rates[0].get("id")
+    rate_id = rates[0].get("id") if rates else None
+    city = (cities[0] or {}) if cities else {}
     return {
         "state": str(region.get("region") or ""),
-        "city": str((cities[0] or {}).get("city") if cities else ""),
+        "city": str(city.get("city") or ""),
         "rate_id": rate_id,
+        # some flat-rate zones only accept their own id as the rate
+        "zone_id": str(region.get("id") or ""),
+        "city_id": str(city.get("id") or ""),
+        "has_rates": bool(rates),
     }
 
 
 _NAMES = ("Ahmed", "Sara", "Yacine", "Nadia", "Karim", "Imene", "Sofiane", "Lina")
+_LAST_NAMES = ("Benali", "Boudjema", "Hamdi", "Zerrouki", "Meziane", "Cherif")
+_STREETS = ("Didouche Mourad", "Larbi Ben M'hidi", "Abane Ramdane", "Hassiba Ben Bouali",
+            "Krim Belkacem", "Mouloud Feraoun")
 
 
 def fake_profile(country: str = DEFAULT_COUNTRY) -> dict:
     """An obviously test order: random plausible phone, generic name."""
     if country == "DZ":
-        phone = "0" + random.choice("57") + "".join(random.choice("0123456789") for _ in range(8))
+        # 9 digits, no leading zero: the storefront adds the country code, and
+        # several stores reject "+213 0X..." with «هذا رقم الهاتف غير صالح».
+        phone = random.choice("567") + "".join(random.choice("0123456789") for _ in range(8))
     else:
         phone = "0" + "".join(random.choice("0123456789") for _ in range(9))
     return {
         "first_name": random.choice(_NAMES),
+        "last_name": random.choice(_LAST_NAMES),
         "phone": phone,
         "email": f"test{random.randint(1000, 9999)}@example.com",
+        # Some storefronts validate the street line even for COD; an empty one
+        # is rejected with "الحقل عنوان السطر 1 مطلوب" and no order is created.
+        "address": f"{random.randint(1, 199)} Rue {random.choice(_STREETS)}",
+        "zip": "16000",
     }
 
 
 def _checkout_form(cfg: dict, profile: dict, shipping: dict) -> dict:
     country = cfg["country"]
+    line1 = profile.get("address") or ""
+    zip_code = profile.get("zip") or ""
+    last_name = profile.get("last_name") or ""
     return {
         "body": cfg["body"],
         "order_bumps_body": [],
         "files": [],
         "shipping_address": {
-            "last_name": "", "first_name": profile["first_name"], "line1": "", "line2": "",
-            "country": country, "city": shipping.get("city") or "", "zip": "",
+            "last_name": last_name, "first_name": profile["first_name"], "line1": line1, "line2": "",
+            "country": country, "city": shipping.get("city") or "", "zip": zip_code,
             "state": shipping.get("state") or "", "area": "", "email": "", "phone": profile["phone"],
         },
         "billing_address": {
-            "last_name": "", "first_name": profile["first_name"], "line1": "", "line2": "",
-            "country": country, "city": "", "zip": "", "state": "", "area": "",
+            "last_name": last_name, "first_name": profile["first_name"], "line1": line1, "line2": "",
+            "country": country, "city": shipping.get("city") or "", "zip": zip_code,
+            "state": shipping.get("state") or "", "area": "",
             "email": "", "phone": profile["phone"],
         },
-        "first_name": profile["first_name"], "last_name": "", "email": profile.get("email", ""),
+        "first_name": profile["first_name"], "last_name": last_name, "email": profile.get("email", ""),
         "billing_address_as_shipping_address": False, "accepts_marketing": False,
         "accept_order_bump": False, "accept_terms_agreement": False, "discount_code": "",
         "phone": profile["phone"], "payment_method_uid": cfg["gateway_uid"],
@@ -467,9 +504,11 @@ def _seed_cookies(session, cfg: dict) -> None:
     order look like a real checkout (without them LightFunnels asks for an OTP)."""
     try:
         fid = str(cfg.get("funnel_id") or "")
-        if not fid:
-            return
-        prefix = f"lf_{fid}_"
+        prefix = str(cfg.get("cookie_prefix") or "")
+        if not prefix:
+            if not fid:
+                return
+            prefix = f"lf_{fid}_"
         cart = json.dumps({"body": cfg["body"]}, separators=(",", ":"))
         bumps = json.dumps({"body": []}, separators=(",", ":"))
         for name, val in ((prefix + "cart", cart), (prefix + "orderBumps", bumps)):
@@ -494,88 +533,168 @@ def detect(store_url: str, *, proxy: Optional[str] = None, session=None,
     return cfg
 
 
+def _storefront_token(session, cfg: dict, timeout: float = DEFAULT_TIMEOUT) -> str:
+    """The storefront's own token for the account (what the browser checkout uses)."""
+    r = session.get("https://storefront.lightfunnels.com/token",
+                    params={"ac_id": cfg.get("account_uid") or ""}, timeout=timeout)
+    if getattr(r, "status_code", 0) != 200:
+        raise CaptchaError(f"تعذّر الحصول على رمز المتجر (HTTP {getattr(r, 'status_code', '?')})",
+                           key="storefront_token")
+    try:
+        payload = r.json()
+    except ValueError as exc:
+        raise CaptchaError("رد غير صالح عند طلب رمز المتجر", key="storefront_token") from exc
+    token = payload.get("token") if isinstance(payload, dict) else None
+    return str(token or "")  # empty for accounts that need no captcha token
+
+
 def probe(store_url: str, *, proxy: Optional[str] = None, session=None,
           profile: Optional[dict] = None, state: str = "", timeout: float = DEFAULT_TIMEOUT,
           ip: str = "", solver: Callable[[dict], dict] = solve_captcha) -> dict:
     """Place one COD order and return ``order.name`` (the live counter)."""
-    url = normalize_url(store_url)
-    host = urlparse(url).netloc
-    sess = session or _new_session(proxy)
-
-    r = sess.get(url, timeout=timeout)
-    if getattr(r, "status_code", 0) != 200:
-        raise ProbeError(f"تعذّر تحميل الصفحة (HTTP {getattr(r, 'status_code', '?')})")
-    cfg = parse_store(r.text, url)
-
-    profile = profile or fake_profile(cfg["country"])
-    _seed_cookies(sess, cfg)
-    shipping = _pick_shipping(sess, cfg, want_state=state, timeout=timeout)
-    form = _checkout_form(cfg, profile, shipping)
-
-    created = _gql(sess, host, cfg["code"], _CREATE_Q,
-                   {"payload": form, "token": cfg["token"]}, referer=url, timeout=timeout)
-    slug = str(((created.get("checkout") or {}).get("slug")) or "")
-    if not slug:
-        raise ProbeError("لم يرجع المتجر slug للطلب")
-
-    # captcha (proof of work served by LightFunnels)
-    challenge = sess.get(cfg["captcha_url"], timeout=timeout).json()
-    version = _client_version(sess, cfg, timeout=timeout)
+    stage = ["تحميل صفحة المنتج"]
     try:
-        solved = solver(challenge, version=version)
-    except TypeError:
-        solved = solver(challenge)
-    if isinstance(solved, dict):
-        captcha_token = solved.get("token")
-    else:  # allow a solver returning the base64 token directly
-        captcha_token = solved
-    if not captcha_token:
-        raise CaptchaError("لم أستطع توليد كابتشا")
+        url = normalize_url(store_url)
+        host = urlparse(url).netloc
+        sess = session or _new_session(proxy)
 
-    iref = quote(cfg["button"].get("iref") or "", safe="")
-    destination = (f"{cfg['origin']}/{cfg['funnel_slug']}/{cfg['thank_slug']}"
-                   f"?checkout={slug}" + (f"&iref={iref}" if iref else ""))
+        r = sess.get(url, timeout=timeout)
+        if getattr(r, "status_code", 0) != 200:
+            status = getattr(r, "status_code", "?")
+            raise ProbeError(f"تعذّر تحميل الصفحة (HTTP {status})", key=f"http_{status}")
+        stage[0] = "قراءة بيانات المتجر"
+        cfg = parse_store(r.text, url)
 
-    executed = _gql(sess, host, cfg["code"], _EXECUTE_Q, {
-        "form": form, "checkoutSlug": slug, "button": cfg["button"].get("id") or None,
-        "destination": destination, "is_express": False, "source": url,
-        "captcha_token": captcha_token, "honeypot": "",
-    }, referer=url, timeout=timeout)
-    checkout = executed.get("checkout") or {}
-    if not checkout:
-        raise ProbeError("لم يتم إنشاء الطلب")
+        profile = profile or fake_profile(cfg["country"])
+        _seed_cookies(sess, cfg)
+        stage[0] = "جلب مناطق التوصيل"
+        shipping = _pick_shipping(sess, cfg, want_state=state, timeout=timeout)
+        form = _checkout_form(cfg, profile, shipping)
 
-    order = _gql(sess, host, cfg["code"], _ORDER_Q, {"slug": slug}, referer=url, timeout=timeout).get("order") or {}
-    if not order:
-        raise ProbeError("تم الطلب لكن لم أستطع قراءة رقمه")
+        stage[0] = "إنشاء جلسة الشراء"
+        created = _gql(sess, host, cfg["code"], _CREATE_Q,
+                       {"payload": form, "token": cfg["token"]}, referer=url, timeout=timeout)
+        slug = str(((created.get("checkout") or {}).get("slug")) or "")
+        if not slug:
+            raise ProbeError("لم يرجع المتجر slug للطلب", key="no_slug")
 
-    name = str(order.get("name") or "")
-    digits = "".join(ch for ch in name if ch.isdigit())
-    if not digits:
-        raise ProbeError(f"رقم طلب غير متوقع: {name!r}")
+        # captcha: the old proof-of-work route is gone (GET returns 404 now). The
+        # storefront issues its own token for the account; use it when the route
+        # does not return a challenge any more.
+        stage[0] = "توليد رمز الكابتشا"
+        try:
+            challenge = sess.get(cfg["captcha_url"], timeout=timeout).json()
+        except ValueError:
+            challenge = None
+        if challenge is None:
+            captcha_token = _storefront_token(sess, cfg, timeout=timeout)
+        else:
+            version = _client_version(sess, cfg, timeout=timeout)
+            try:
+                solved = solver(challenge, version=version)
+            except TypeError:
+                solved = solver(challenge)
+            if isinstance(solved, dict):
+                captcha_token = solved.get("token")
+            else:  # allow a solver returning the base64 token directly
+                captcha_token = solved
+            if not captcha_token:
+                raise CaptchaError("لم أستطع توليد كابتشا")
 
-    return {
-        "store_host": host,
-        "product_url": url,
-        "account_id": cfg["account_id"],
-        "account_name": cfg["account_name"],
-        "funnel_id": cfg["funnel_id"],
-        "funnel_slug": cfg["funnel_slug"],
-        "product_id": None,
-        "variant_id": cfg["variant_id"],
-        "order_name": name,
-        "order_number": int(digits),
-        "order_id": str(order.get("id") or ""),
-        "currency": str(order.get("currency") or cfg["currency"]),
-        "total": order.get("total"),
-        "created_at": str(order.get("created_at") or ""),
-        "probed_at": datetime.now(timezone.utc).isoformat(),
-        "phone": profile["phone"],
-        "state": shipping.get("state") or "",
-        "city": shipping.get("city") or "",
-        "ip": ip or "",
-        "slug": slug,
-    }
+        iref = quote(cfg["button"].get("iref") or "", safe="")
+        destination = (f"{cfg['origin']}/{cfg['funnel_slug']}/{cfg['thank_slug']}"
+                       f"?checkout={slug}" + (f"&iref={iref}" if iref else ""))
+
+        stage[0] = "تنفيذ الطلب (checkoutExecute)"
+        # Stores differ on what they accept: some want a rate id, some an empty
+        # value, some the zone/city id; and some refuse a leading 0 in the local
+        # number. Try the combinations the storefront itself would produce, and
+        # stop at the first accepted one (a rejected attempt creates no order).
+        rates = []
+        for cand in (form.get("shipping_rate_id"), "", shipping.get("zone_id"),
+                     shipping.get("city_id"), None):
+            if cand not in rates:
+                rates.append(cand)
+        phones = [profile["phone"]]
+        alt = profile["phone"][1:] if profile["phone"].startswith("0") else "0" + profile["phone"]
+        if alt and alt != profile["phone"]:
+            phones.append(alt)
+
+        def _set_phone(value: str) -> None:
+            form["phone"] = value
+            form["shipping_address"]["phone"] = value
+            form["billing_address"]["phone"] = value
+
+        executed = None
+        last_exc = None
+        for rate in rates:
+            form["shipping_rate_id"] = rate
+            for phone in phones:
+                _set_phone(phone)
+                try:
+                    executed = _gql(sess, host, cfg["code"], _EXECUTE_Q, {
+                        "form": form, "checkoutSlug": slug,
+                        "button": cfg["button"].get("id") or None,
+                        "destination": destination, "is_express": False, "source": url,
+                        "captcha_token": captcha_token, "honeypot": "",
+                    }, referer=url, timeout=timeout)
+                    break
+                except (OtpRequired, CooldownError, CaptchaError):
+                    raise
+                except SalesTrackError as exc:
+                    last_exc = exc
+                    text = f"{exc.key} {exc}".lower()
+                    if "shipping" in text or "شحن" in text:  # shipping_rate error
+                        break  # next rate candidate
+                    if "phone" in text or "هاتف" in text:
+                        continue  # next phone format
+                    raise
+            if executed is not None:
+                break
+        if executed is None:
+            if last_exc is not None:
+                raise last_exc
+            raise ProbeError("تعذّر قبول بيانات الطلب", key="checkout_rejected")
+        checkout = executed.get("checkout") or {}
+        if not checkout:
+            raise ProbeError("لم يتم إنشاء الطلب", key="no_checkout")
+
+        stage[0] = "قراءة رقم الطلب"
+        order = _gql(sess, host, cfg["code"], _ORDER_Q, {"slug": slug}, referer=url, timeout=timeout).get("order") or {}
+        if not order:
+            raise ProbeError("تم الطلب لكن لم أستطع قراءة رقمه", key="no_order")
+
+        name = str(order.get("name") or "")
+        digits = "".join(ch for ch in name if ch.isdigit())
+        if not digits:
+            raise ProbeError(f"رقم طلب غير متوقع: {name!r}", key="bad_order_name")
+
+        return {
+            "store_host": host,
+            "product_url": url,
+            "account_id": cfg["account_id"],
+            "account_name": cfg["account_name"],
+            "funnel_id": cfg["funnel_id"],
+            "funnel_slug": cfg["funnel_slug"],
+            "product_id": None,
+            "variant_id": cfg["variant_id"],
+            "order_name": name,
+            "order_number": int(digits),
+            "order_id": str(order.get("id") or ""),
+            "currency": str(order.get("currency") or cfg["currency"]),
+            "total": order.get("total"),
+            "created_at": str(order.get("created_at") or ""),
+            "probed_at": datetime.now(timezone.utc).isoformat(),
+            "phone": profile["phone"],
+            "state": shipping.get("state") or "",
+            "city": shipping.get("city") or "",
+            "ip": ip or "",
+            "slug": slug,
+        }
+    except SalesTrackError as exc:
+        if not getattr(exc, "stage", ""):
+            exc.stage = stage[0]
+        raise
 
 
 def orders_between(prev_number: Optional[int], number: int, probes_between: int = 1) -> int:

@@ -165,6 +165,45 @@ def _start_probe(store_id: int) -> bool:
     return True
 
 
+def _egress_ip() -> str:
+    """Public IP of the probe egress when the rotator reports one."""
+    try:
+        info = ip_rotator.status()
+    except Exception:  # noqa: BLE001 — diagnostics must never break a probe
+        return ""
+    return str((info or {}).get("ip") or "")
+
+
+def _rotate_and_wait(timeout: float = 75.0) -> dict:
+    """Rotate the egress IP and wait for the new one.
+
+    The agent answers ``accepted`` immediately and re-dials in the background
+    (10-20s), so probing right away would still use the old — blocked — IP.
+    """
+    before = _egress_ip()
+    started = time.monotonic()
+    res = ip_rotator.rotate(min_interval=0)
+    if not res:
+        return {"ok": False, "ip": before, "error": "rotator unavailable"}
+    if not (res.get("accepted") or res.get("ok")):
+        # e.g. HTTP 429 "too soon": do not stall the probe, the current IP may
+        # still be fresh (the agent's own last rotation already changed it).
+        return {"ok": False, "ip": before, "skipped": str(res.get("error") or "refused")}
+    deadline = started + max(10.0, timeout)
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        info = ip_rotator.status() or {}
+        ip = str(info.get("ip") or "")
+        if ip and ip != before:
+            return {"ok": True, "old": before, "ip": ip,
+                    "seconds": round(time.monotonic() - started, 1)}
+        last = info.get("last_result") or {}
+        if info.get("busy") is False and last.get("ok") and ip == before:
+            # the agent finished but the ISP handed back the same IP
+            return {"ok": False, "ip": ip, "unchanged": True}
+    return {"ok": False, "ip": _egress_ip(), "timeout": True}
+
+
 def probe_store(store: dict) -> dict:
     """One measurement. Serialised across the process (system-side)."""
     store_id = int(store["id"])
@@ -172,39 +211,67 @@ def probe_store(store: dict) -> dict:
     with _PROBE_LOCK:
         db.update_lf_store(store_id, last_probe_status="running", last_error="")
         proxy = _probe_proxy() or None
-        if cfg["rotate"] and cfg["rotator"]:
-            ip_rotator.rotate(min_interval=0)
-            time.sleep(2)
+        rotating = bool(cfg["rotate"] and cfg["rotator"])
+        logger.info("sales probe start %s (proxy=%s rotate=%s ip=%s)",
+                    store["store_host"], "yes" if proxy else "no",
+                    "yes" if rotating else "no", _egress_ip() or "?")
+        if rotating:
+            rotated = _rotate_and_wait()
+            logger.info("sales probe rotate %s -> %s", store["store_host"], rotated)
         try:
-            res = sales_tracker.probe(store["product_url"], proxy=proxy)
+            try:
+                res = sales_tracker.probe(store["product_url"], proxy=proxy)
+            except sales_tracker.CooldownError:
+                # The cooldown is per store: one fresh IP can measure many
+                # different stores. Only re-measuring the same store too soon
+                # needs a rotation, so rotate on demand here.
+                if rotating or not cfg["rotator"]:
+                    raise
+                logger.info("sales probe %s hit the store cooldown, rotating and retrying",
+                            store["store_host"])
+                _rotate_and_wait()
+                res = sales_tracker.probe(store["product_url"], proxy=proxy)
             db.add_lf_probe(
                 store_id, kind="probe", store_host=res["store_host"],
                 account_id=res["account_id"], funnel_id=res["funnel_id"],
                 order_name=res["order_name"], order_number=res["order_number"],
                 order_id=res["order_id"], currency=res["currency"], total=res.get("total"),
                 state=res.get("state", ""), city=res.get("city", ""),
-                phone=res.get("phone", ""), ip=res.get("ip", ""),
+                phone=res.get("phone", ""), ip=res.get("ip", "") or _egress_ip(),
                 probed_at=res.get("probed_at", ""))
-            logger.info("sales probe %s -> %s", store["store_host"], res["order_name"])
+            logger.info("sales probe %s -> %s total=%s ip=%s", store["store_host"],
+                        res["order_name"], res.get("total"), res.get("ip") or _egress_ip() or "?")
             return res
         except sales_tracker.SalesTrackError as exc:
             kind = {"cooldown": "cooldown", "otp": "otp"}.get(exc.code, "error")
+            stage = getattr(exc, "stage", "") or ""
+            key = getattr(exc, "key", "") or ""
             # The storefront's own message is misleading (it echoes the thank-you
             # page); keep a readable reason for the admin and the real one in logs.
             friendly = {
-                "cooldown": "المتجر رفض الطلب: قياس آخر من نفس الـIP قبل قليل. يُعاد تلقائيًا خلال ~30 دقيقة.",
-                "otp": "المتجر يطلب رمز تحقق (OTP) — تعذّر إكمال القياس.",
-            }.get(kind)
+                "cooldown": ("المتجر رفض الطلب (cod_order_too_soon): قياس آخر لنفس المتجر "
+                             "من هذا الـIP خلال مهلة الحماية (~60 دقيقة). "
+                             + ("جرّب بعد انتهاء المهلة." if cfg["rotator"]
+                                else "فعّل مدوّر الـIP أو انتظر.")),
+                "otp": ("المتجر يطلب رمز تحقق (OTP) لهذا الرقم — عطّل OTP في إعدادات "
+                        "الفَنل إن أردت قياسه."),
+            }.get(kind, str(exc))
+            tech = " · ".join(x for x in (stage, key) if x)
+            detail = f"{friendly} [{tech}]" if tech else friendly
             db.add_lf_probe(store_id, kind=kind, store_host=store["store_host"],
                             account_id=store.get("account_id") or "",
                             funnel_id=store.get("funnel_id") or "",
-                            error=(friendly or str(exc))[:500])
-            logger.warning("sales probe %s failed (%s): %s", store["store_host"], exc.code, exc)
-            return {"ok": False, "code": exc.code, "error": friendly or str(exc)}
+                            error=detail[:500])
+            logger.warning("sales probe %s failed at %s (%s%s): %s | ip=%s",
+                           store["store_host"], stage or "?",
+                           exc.code, f"/{key}" if key else "", exc, _egress_ip() or "?")
+            return {"ok": False, "code": exc.code, "error": detail[:500],
+                    "stage": stage, "key": key}
         except Exception as exc:  # noqa: BLE001 — never leave the row stuck on "running"
-            db.update_lf_store(store_id, last_probe_status="error", last_error=str(exc)[:500])
+            detail = f"{type(exc).__name__}: {exc}"
+            db.update_lf_store(store_id, last_probe_status="error", last_error=detail[:500])
             logger.exception("sales probe crashed for %s", store.get("store_host"))
-            return {"ok": False, "code": "error", "error": str(exc)}
+            return {"ok": False, "code": "error", "error": detail}
         finally:
             _mark_running(store_id, False)
 
@@ -223,6 +290,9 @@ def api_overview():
         "limits": _limits(),
         "config": _settings_vars() if admin else None,
     })
+
+
+OTP_MESSAGE = "المتجر يطلب رمز تحقق (OTP) عند الطلب — لا يمكن قياس مبيعاته تلقائياً."
 
 
 @bp.route("/api/sales/stores", methods=["POST"])
@@ -259,8 +329,11 @@ def api_add_store():
         return jsonify({"ok": False, "error": msg,
                         "code": getattr(last_err, "code", "invalid") if admin else "invalid"}), 400
 
+    # Stores that ask for an OTP code at checkout cannot be measured by a probe:
+    # keep them listed with the reason, and never start (or retry) probes for them.
+    otp = bool(cfg.get("otp_required"))
     # free plan: only the first store is measured automatically
-    enabled = 1 if admin or db.count_enabled_lf_stores(uid) == 0 else 0
+    enabled = 0 if otp else (1 if admin or db.count_enabled_lf_stores(uid) == 0 else 0)
     store_id = db.add_lf_store(
         store_host=cfg["host"], product_url=cfg["url"],
         label=str(c.get("label") or "").strip()[:60],
@@ -271,6 +344,8 @@ def api_add_store():
     if not store_id:
         return jsonify({"ok": False, "error": "هذا المتجر متابع بالفعل"}), 409
     _audit("sales_store_added", f"{cfg['host']} user={uid}")
+    if otp:
+        db.update_lf_store(store_id, last_probe_status="otp", last_error=OTP_MESSAGE)
     store = db.get_lf_store(store_id)
     if enabled:
         _start_probe(store_id)

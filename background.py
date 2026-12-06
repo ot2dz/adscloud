@@ -732,7 +732,8 @@ def attach_sse_logging() -> None:
     h = _SseLogHandler()
     h.setLevel(logging.INFO)
     h.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%H:%M:%S"))
-    for name in ("meta_ads_collector", "engine", "web_app"):
+    for name in ("meta_ads_collector", "engine", "web_app", "sales_web", "sales_tracker",
+                 "ip_rotator"):
         lg = logging.getLogger(name)
         lg.addHandler(h)
         if lg.level == logging.NOTSET or lg.level > logging.INFO:

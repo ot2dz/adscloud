@@ -2,6 +2,7 @@ let salesPoll = null;
 let salesCache = [];
 let salesToday = '';
 let salesAdmin = false;
+let salesCfg = {};
 
 function salesMsg(text, kind) {
   const el = document.getElementById('sales-msg');
@@ -40,6 +41,7 @@ async function loadSales() {
     salesCache = stores;
     salesToday = d.today || '';
     salesAdmin = !!d.admin;
+    salesCfg = d.config || {};
 
     const measuredToday = stores.filter(s => s.today_measured);
     document.getElementById('sales-today').textContent =
@@ -107,7 +109,9 @@ function renderSalesList(stores, days, admin) {
     return;
   }
   box.innerHTML = stores.map(s => {
-    const failed = admin && s.last_failed
+    const failed = s.last_probe_status === 'otp'
+      ? `<span class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">يتطلب رمز تحقق (OTP) — لا يُقاس تلقائياً</span>`
+      : admin && s.last_failed
       ? `<span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">فشل آخر قياس — إعادة المحاولة تلقائيًا</span>`
       : (!admin && s.last_failed
         ? '<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">تعذّر التحديث مؤخرًا — سنعيد المحاولة</span>'
@@ -134,6 +138,9 @@ function renderSalesList(stores, days, admin) {
     const gearBtn = admin
       ? `<button onclick="document.getElementById('sales-tech-${s.id}').classList.toggle('hidden')" class="sbtn !py-1.5" title="تفاصيل المدير التقنية">⚙</button>`
       : '';
+    const diagBtn = admin
+      ? `<button onclick="openSalesDiag(${s.id})" class="sbtn !py-1.5" title="سجل القياس وسبب آخر خطأ">🧾</button>`
+      : '';
     return `
     <div class="border border-[#cfe0f5] rounded-xl p-3 bg-white${off}">
       <div class="flex flex-col md:flex-row md:items-center gap-3">
@@ -144,6 +151,9 @@ function renderSalesList(stores, days, admin) {
             ${Number(s.enabled || 0) ? '' : '<span class="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5">متوقف</span>'}
           </div>
           <div class="text-[11px] text-slate-500 font-semibold mt-1 flex items-center gap-2 flex-wrap">${status}</div>
+          ${admin && s.last_failed && s.last_error_short
+            ? `<div class="text-[11px] text-rose-700 font-semibold mt-1 leading-5">آخر سبب: ${escT(s.last_error_short)}</div>`
+            : ''}
           ${tech}
           ${salesSpark(s.daily, days)}
         </div>
@@ -162,6 +172,7 @@ function renderSalesList(stores, days, admin) {
           </div>
           <button onclick="openSalesDetails(${s.id})" class="sbtn !py-1.5">📅 تفاصيل</button>
           ${probeBtn}
+          ${diagBtn}
           ${gearBtn}
           <button onclick="toggleSalesStore(${s.id})" class="sbtn !py-1.5"
             title="${Number(s.enabled || 0) ? 'إيقاف المتابعة' : 'تفعيل المتابعة'}">${Number(s.enabled || 0) ? '⏸' : '▶'}</button>
@@ -244,6 +255,77 @@ async function openSalesDetails(id) {
     </div>`;
   document.body.appendChild(modal);
   if (picked) salesPickDate(picked);
+}
+
+// ── admin diagnostics: why the last measurement failed ──
+const SALES_KIND_LABEL = { probe: 'قياس ناجح', cooldown: 'فترة انتظار (IP)', otp: 'رمز تحقق', error: 'خطأ' };
+
+async function openSalesDiag(id) {
+  const s = (salesCache || []).find(x => Number(x.id) === Number(id));
+  if (!s) return;
+  let probes = [];
+  try {
+    const r = await fetch('/api/sales/admin/stores/' + id + '/probes?days=7', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (r.ok && d.ok && Array.isArray(d.probes)) probes = d.probes;
+  } catch (e) { /* the card's last error is still shown */ }
+
+  const cfg = salesCfg || {};
+  const hints = [];
+  if (!cfg.proxy) hints.push('لا يوجد بروكسي قياس مضبوط — قد يُحجب الخادم من المتجر.');
+  if (!cfg.rotator) hints.push('مدوّر IP غير متاح (IP_ROTATE_URL غير مضبوط في البيئة).');
+  if (cfg.rotator && !cfg.rotate) hints.push('«تدوير IP قبل القياس» موقوف — القياس التالي من نفس الـIP يُرفض.');
+  const hintsHtml = hints.length
+    ? `<div class="text-amber-800">${hints.map(h => '• ' + escT(h)).join('<br>')}</div>`
+    : '';
+
+  const rows = probes.slice(-12).reverse().map(p => {
+    const ok = p.kind === 'probe' && p.order_name;
+    const label = SALES_KIND_LABEL[p.kind] || p.kind || '—';
+    const when = String(p.probed_at || '').replace('T', ' ').slice(0, 16);
+    const detail = ok
+      ? String(p.order_name || '') + (p.total != null ? ' · ' + p.total : '')
+      : String(p.error || '—').slice(0, 300);
+    return `<tr class="border-t border-slate-100 align-top">
+      <td class="py-1.5 px-2 text-[11px] text-slate-500 whitespace-nowrap" dir="ltr">${escT(when)}</td>
+      <td class="py-1.5 px-2 text-[11px] font-bold whitespace-nowrap ${ok ? 'text-emerald-700' : 'text-rose-700'}">${escT(label)}</td>
+      <td class="py-1.5 px-2 text-[11px] text-slate-600 break-all">${escT(detail)}</td>
+    </tr>`;
+  }).join('');
+
+  const modal = document.createElement('div');
+  modal.id = 'sales-diag-modal';
+  modal.className = 'fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-auto p-5" dir="rtl">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <div class="font-extrabold text-[#102a56] text-sm break-all" dir="ltr">${escT(s.store_host)}</div>
+          <div class="text-[11px] text-slate-400 font-semibold mt-1">سجل القياس · آخر 7 أيام</div>
+        </div>
+        <button onclick="document.getElementById('sales-diag-modal').remove()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">✕</button>
+      </div>
+      <div class="mt-3 bg-[#f8fbff] border border-[#cfe0f5] rounded-xl p-3 text-[11px] font-semibold text-slate-600 space-y-1">
+        <div>الحالة: <span dir="ltr" class="text-[#102a56]">${escT(s.last_probe_status || '—')}</span>
+          · آخر محاولة: <span dir="ltr">${escT(s.updated_at_local || '—')}</span></div>
+        <div class="text-rose-700 break-words">آخر سبب: ${escT(s.last_error_short || '—')}</div>
+        ${hintsHtml}
+      </div>
+      <div class="mt-4 overflow-auto">
+        <table class="w-full">
+          <thead><tr class="text-[11px] text-slate-400 font-bold">
+            <th class="text-start px-2 py-1">الوقت</th>
+            <th class="text-start px-2 py-1">النتيجة</th>
+            <th class="text-start px-2 py-1">التفصيل</th>
+          </tr></thead>
+          <tbody>${rows || '<tr><td colspan="3" class="text-center py-6 text-slate-400 text-sm">لا توجد محاولات مسجلة بعد</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>`;
+  const old = document.getElementById('sales-diag-modal');
+  if (old) old.remove();
+  document.body.appendChild(modal);
 }
 
 function renderSalesConfig(cfg) {
