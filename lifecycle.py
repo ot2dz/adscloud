@@ -29,24 +29,26 @@ PAUSED_WINDOW = 30
 PAUSED_MIN_RUN = 15
 STALE_NO_NEW = 60
 STALE_MAX_ACTIVE = 2
-TESTING_MAX_AGE = 15      # younger than WINNER_MIN_AGE: too early to judge
+TESTING_MAX_AGE = 5       # experts: a test is decided in 3-5 days
+# Active from TESTING_MAX_AGE to WINNER_MIN_AGE days: it survived the test
+# (the advertiser keeps paying) but is not a confirmed winner yet.
 FAILED_MAX_RUN = 5
 FAILED_MAX_ADS = 5        # more ads that all died fast is a bulk stop, not one failed test
 
 ORDER = ("comeback", "scaling", "fading", "winner", "paused",
-         "stale", "testing", "steady", "failed", "ended", "unknown")
+         "stale", "testing", "passed", "steady", "failed", "ended", "unknown")
 
 # Badge per state, for the UI and Telegram.
 BADGES = {
     "comeback": "🔁", "scaling": "🔥", "fading": "🏁", "winner": "✅",
-    "paused": "⏸️", "stale": "🧓", "testing": "🧪", "steady": "🟡",
+    "paused": "⏸️", "stale": "🧓", "testing": "🧪", "passed": "🌱", "steady": "🟡",
     "failed": "❌", "ended": "⏹️", "unknown": "",
 }
 
 LABELS_AR = {
     "comeback": "عاد بعد التوقف", "scaling": "يسكايل", "fading": "يخفت",
     "winner": "رابح مستمر", "paused": "رابح متوقف", "stale": "قديم بلا تجديد",
-    "testing": "تست", "steady": "شغّال بلا تجديد", "failed": "تست فاشل",
+    "testing": "تست", "passed": "نجح في التست", "steady": "شغّال بلا تجديد", "failed": "تست فاشل",
     "ended": "متوقف", "unknown": "",
 }
 
@@ -161,6 +163,10 @@ def state(stats: dict, today: date) -> dict:
 
     if active > 0 and age is not None and age < TESTING_MAX_AGE:
         return _result("testing", stats.get("first_launch"), f"أُطلق قبل {age} يوم")
+
+    if active > 0 and age is not None and age < WINNER_MIN_AGE:
+        return _result("passed", stats.get("first_launch"),
+                       f"ما زال يعمل بعد {age} يوم، {active} نشطة")
 
     if active > 0 and age is not None:
         last = f"آخر إعلان جديد قبل {since_launch} يوم" if since_launch is not None else "بلا تجديد"

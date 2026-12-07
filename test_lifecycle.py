@@ -101,7 +101,7 @@ class LifecycleStateTest(unittest.TestCase):
     def test_young_store_stopping_its_first_batch_is_not_fading(self):
         # dz-pack-3 in production: 5 days old, 11 new, 10 stopped.
         self.assertEqual(code(active=1, ads_count=11, first_launch=ago(5), last_launch=ago(1),
-                              new_7d=11, stopped_7d=10, last_stop=ago(1)), "testing")
+                              new_7d=11, stopped_7d=10, last_stop=ago(1)), "passed")
 
     def test_bulk_stop_is_ended_not_failed(self):
         # lynedz in production: 0 of 67 active, every ad lived under 5 days.
@@ -115,9 +115,18 @@ class LifecycleStateTest(unittest.TestCase):
     def test_testing(self):
         self.assertEqual(code(active=1, ads_count=1, first_launch=ago(2), last_launch=ago(2),
                               new_7d=1, new_30d=1), "testing")
-        # Two weeks in, two ads, not scaling yet: still a test.
+        self.assertEqual(code(active=1, ads_count=1, first_launch=ago(4), last_launch=ago(4)),
+                         "testing")
+
+    def test_survived_the_test(self):
+        # Panda shoes in production: 12 days, 3 ads, not scaling: past the test.
         self.assertEqual(code(active=2, ads_count=4, first_launch=ago(12), last_launch=ago(9),
-                              new_7d=0), "testing")
+                              new_7d=0), "passed")
+        self.assertEqual(code(active=1, ads_count=1, first_launch=ago(5), last_launch=ago(5)),
+                         "passed")
+        # 15 days without a new creative is no longer "passed": steady.
+        self.assertEqual(code(active=1, ads_count=1, first_launch=ago(15), last_launch=ago(15)),
+                         "steady")
 
     def test_failed_test(self):
         self.assertEqual(code(active=0, ads_count=2, first_launch=ago(40), max_days=3,

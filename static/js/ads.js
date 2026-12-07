@@ -880,7 +880,7 @@ function adCardHtml(raw, opts = {}) {
 const STATE_CHIP_TONE = {
   comeback: 'bg-purple-50 text-purple-800', scaling: 'bg-orange-50 text-orange-700',
   winner: 'bg-emerald-100 text-emerald-800', paused: 'bg-amber-50 text-amber-800',
-  testing: 'bg-sky-50 text-sky-800', steady: 'bg-yellow-50 text-yellow-700',
+  testing: 'bg-sky-50 text-sky-800', passed: 'bg-teal-50 text-emerald-800', steady: 'bg-yellow-50 text-yellow-700',
   fading: 'bg-rose-50 text-rose-700', stale: 'bg-slate-100 text-slate-600',
   failed: 'bg-slate-100 text-slate-500', ended: 'bg-slate-100 text-slate-500',
 };

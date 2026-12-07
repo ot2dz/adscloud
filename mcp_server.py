@@ -81,7 +81,7 @@ def _sort(s: Any) -> str:
 
 
 _STATES = ("comeback", "scaling", "fading", "winner", "paused",
-           "stale", "testing", "steady", "failed", "ended")
+           "stale", "testing", "passed", "steady", "failed", "ended")
 
 
 def _compact(ad: dict) -> dict:
@@ -157,7 +157,8 @@ def search_ads(
             Grouped rows carry group.state, the product lifecycle by the
             Algerian COD experts' rules: comeback (relaunched after a pause,
             strongest proof), scaling (3+ new ads this week), winner (15+ days
-            with fresh creatives), paused (stopped after a long run), testing,
+            with fresh creatives), paused (stopped after a long run), testing (under 5
+            days), passed (still running after 5-14 days: survived the test),
             steady (running without new ads), fading, stale, failed, ended.
         state: only products in these states, comma-separated
             (e.g. "comeback,scaling,winner" for the strongest).
