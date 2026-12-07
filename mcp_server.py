@@ -39,6 +39,8 @@ Algerian market. Every row is one ad with:
 How to work:
 - Prefer search_ads with filters (keyword / store / page_id / dates / active).
 - Use grouped=True to get one card per product (same advertiser + same product).
+  Each product has a lifecycle state (group.state); filter with
+  state="comeback,scaling,winner" for products the experts call strong.
 - Use get_ad(ad_id) for the full text/media of one ad.
 - Use list_competitors to compare stores on a keyword or date window.
 - Use keyword_performance to see which keywords find winners.
@@ -78,6 +80,10 @@ def _sort(s: Any) -> str:
     return s if s in SORTS else "collected_at"
 
 
+_STATES = ("comeback", "scaling", "fading", "winner", "paused",
+           "stale", "testing", "steady", "failed", "ended")
+
+
 def _compact(ad: dict) -> dict:
     body = ad.get("body") or ""
     return {
@@ -99,7 +105,10 @@ def _compact(ad: dict) -> dict:
         "domain_total_ads": ad.get("domain_total_ads"),
         "group": (
             {"key": ad["group"].get("key"), "count": ad["group"].get("count"),
-             "active": ad["group"].get("active")}
+             "active": ad["group"].get("active"),
+             "state": (ad["group"].get("state") or {}).get("code") or None,
+             "state_label": (ad["group"].get("state") or {}).get("label") or None,
+             "state_reason": (ad["group"].get("state") or {}).get("reason") or None}
             if ad.get("group") else None
         ),
         "body": body[:400] + ("…" if len(body) > 400 else ""),
@@ -128,6 +137,7 @@ def search_ads(
     min_days: int = 0,
     sort: str = "collected_at",
     grouped: bool = False,
+    state: str = "",
     limit: int = 20,
 ) -> str:
     """Search the ad bank. All filters are optional and combine with AND.
@@ -144,6 +154,13 @@ def search_ads(
         min_days: minimum days active (>= 1).
         sort: collected_at | longest_running | newest_launch | most_collated | biggest_page.
         grouped: True -> one row per product group (same advertiser + same product).
+            Grouped rows carry group.state, the product lifecycle by the
+            Algerian COD experts' rules: comeback (relaunched after a pause,
+            strongest proof), scaling (3+ new ads this week), winner (15+ days
+            with fresh creatives), paused (stopped after a long run), testing,
+            steady (running without new ads), fading, stale, failed, ended.
+        state: only products in these states, comma-separated
+            (e.g. "comeback,scaling,winner" for the strongest).
         limit: 1..100.
     """
     limit = _limit(limit)
@@ -157,6 +174,7 @@ def search_ads(
         start_date_max=(date_to or "").strip(),
         active_only=bool(active_only),
         min_days_active=max(0, int(min_days or 0)),
+        states=[x.strip() for x in (state or "").split(",") if x.strip() in _STATES] or None,
     )
     if grouped:
         rows = db.get_ad_groups(limit=limit, sort_by=_sort(sort), **filters)

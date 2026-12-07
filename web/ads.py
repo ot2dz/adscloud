@@ -66,6 +66,9 @@ def api_ads():
     import ad_source
     found_via = ad_source.valid(request.args.get("found_via", ""))
     platform = (request.args.get("platform") or "").strip()[:60]
+    import lifecycle
+    states = [x for x in (request.args.get("state") or "").split(",")
+              if x.strip() in lifecycle.ORDER and x.strip() != "unknown"]
 
     filters = dict(
         search=search, stores_only=stores_only, query=query,
@@ -76,7 +79,7 @@ def api_ads():
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
         found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
-        platform=platform,
+        platform=platform, states=states,
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":

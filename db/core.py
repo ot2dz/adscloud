@@ -237,6 +237,27 @@ def _to_algeria_date(value: str) -> Optional[date]:
         return None
 
 
+
+def _apply_comeback(row: dict, event: dict) -> None:
+    """Keep the latest real comeback on ``row`` (comeback_at / comeback_days).
+
+    A real comeback is a relaunch (new ad after all were stopped) or a resumed
+    ad, after a pause long enough to be a restock; backfilled history and plain
+    launches are ignored."""
+    import lifecycle
+    d = _json_or_empty(event.get("detail"))
+    if d.get("backfilled") or (event.get("event") == "launched" and not d.get("relaunch_of")):
+        return
+    try:
+        downtime = int(d.get("downtime_days") or 0)
+    except (TypeError, ValueError):
+        return
+    if downtime < lifecycle.COMEBACK_MIN_DOWNTIME:
+        return
+    at = str(event.get("event_at") or "")
+    if at > str(row.get("comeback_at") or ""):
+        row["comeback_at"], row["comeback_days"] = at, downtime
+
 class Database:
     def __init__(self, db_url: Optional[str] = None):
         self.db_url = (db_url or DATABASE_URL).strip()
@@ -664,7 +685,19 @@ class Database:
             hunter INTEGER
         )
         """)
-        for col in ("last_collected", "last_launch", "max_days", "ads_count", "hunter"):
+        # Lifecycle state per product (lifecycle.py), filled after each summary write.
+        for col, ddl in self._STATE_DDL:
+            try:
+                if self.is_postgres:
+                    cur.execute(f"ALTER TABLE product_groups ADD COLUMN IF NOT EXISTS {col} {ddl}")
+                else:
+                    cols = [r[1] for r in cur.execute("PRAGMA table_info(product_groups)").fetchall()]
+                    if col not in cols:
+                        cur.execute(f"ALTER TABLE product_groups ADD COLUMN {col} {ddl}")
+            except Exception:
+                if self.is_postgres:
+                    conn.rollback()
+        for col in ("last_collected", "last_launch", "max_days", "ads_count", "hunter", "state"):
             cur.execute(f"CREATE INDEX IF NOT EXISTS idx_product_groups_{col} ON product_groups ({col})")
         conn.commit()
 
@@ -1880,6 +1913,8 @@ class Database:
             f"SELECT DISTINCT ak.keyword FROM ad_keywords ak "
             f"JOIN meta_ads m ON m.ad_id = ak.ad_id WHERE m.product_key={p}", (product_key,))
         keywords = [str(r[0]) for r in cur.fetchall() if r and r[0]]
+        if scoring.hunter_version() == 2:
+            return self._group_hunter_v2(cur, product_key, row, keywords), count
         result = scoring.hunter({
             "group": {
                 "count": count,
@@ -1891,6 +1926,35 @@ class Database:
             "keywords": keywords,
         })
         return int(result["score"]), count
+
+    def _group_hunter_v2(self, cur, product_key: str, row, keywords: list[str]) -> int:
+        """Hunter v2 for one product: adds the lifecycle counters to ``row``
+        (count, active, texts, first_launch, last_collected)."""
+        import lifecycle
+        p = self._ph()
+        today = algeria_today()
+        d7 = (today - timedelta(days=7)).isoformat()
+        d_back = (today - timedelta(days=lifecycle.COMEBACK_WINDOW + 1)).isoformat()
+        cur.execute(
+            f"SELECT MAX(start_date), MAX(days_active), MAX(stopped_at), "
+            f"SUM(CASE WHEN start_date >= {p} THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN is_active = 0 AND stopped_at >= {p} THEN 1 ELSE 0 END) "
+            f"FROM meta_ads WHERE product_key={p}", (d7, d7, product_key))
+        extra = cur.fetchone() or (None,) * 5
+        group = {
+            "count": int(row[0] or 0), "active": int(row[1] or 0), "texts": int(row[2] or 0),
+            "first_launch": row[3] or "", "last_launch": extra[0] or "",
+            "max_days": int(extra[1] or 0), "last_stop": extra[2] or "",
+            "new_7d": int(extra[3] or 0), "stopped_7d": int(extra[4] or 0),
+            "comeback_at": "", "comeback_days": 0, "keywords": keywords,
+        }
+        cur.execute(
+            f"SELECT event, event_at, detail FROM ad_events WHERE product_key={p} "
+            f"AND market = 'dz' AND event IN ('launched', 'resumed') AND event_at >= {p}",
+            (product_key, d_back))
+        for ev in cur.fetchall():
+            _apply_comeback(group, {"event": ev[0], "event_at": ev[1], "detail": ev[2]})
+        return int(scoring.hunter_v2(group, today)["score"])
 
     @_changes_ads
     def backfill_hunter_scores(self, force: bool = False, batch: int = 500) -> int:
@@ -1998,7 +2062,7 @@ class Database:
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
                            price_state: str = "", found_via: str = "", pixel_network: bool = False,
-                           platform: str = "") -> tuple[str, list]:
+                           platform: str = "", states: Optional[list[str]] = None) -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -2009,6 +2073,14 @@ class Database:
         if platform:
             where.append(f"{self._platform_expr()} = {p}")
             params.append(platform)
+
+        if states:
+            # Product lifecycle state (lifecycle.py), kept in the product summary.
+            ss = [str(x).strip() for x in states if str(x).strip()]
+            if ss:
+                where.append(f"product_key IN (SELECT product_key FROM product_groups "
+                             f"WHERE state IN ({', '.join([p] * len(ss))}))")
+                params.extend(ss)
 
         if pixel_network:
             # Stores sharing a Facebook / TikTok pixel with another store
@@ -2136,7 +2208,7 @@ class Database:
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
                 price_state: str = "", found_via: str = "", pixel_network: bool = False,
-                platform: str = "") -> list[dict]:
+                platform: str = "", states: Optional[list[str]] = None) -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2147,6 +2219,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
+            states=states,
         )
 
         order_map = {
@@ -2828,6 +2901,7 @@ class Database:
                     f"INSERT INTO product_groups ({self._SUMMARY_COLS}) {self._SUMMARY_SELECT}"
                     f"{base} AND product_key IN ({in_list}) GROUP BY product_key",
                     tuple(chunk) + tuple(base_params) + tuple(chunk))
+        self._refresh_states(keys)
 
     def rebuild_group_summary(self) -> bool:
         """Recompute the whole summary. Returns True when it is now current."""
@@ -2843,6 +2917,7 @@ class Database:
                 f"INSERT INTO product_groups ({self._SUMMARY_COLS}) {self._SUMMARY_SELECT}"
                 f"{base} AND product_key IS NOT NULL GROUP BY product_key",
                 tuple(base_params))
+        self._refresh_states(None)
         with self._groups_lock:
             st["built"] = time.monotonic()
             if st["gen"] == gen:      # nothing went stale while we were building
@@ -2853,6 +2928,102 @@ class Database:
         logger.info("product summary rebuilt in %.0f ms (current=%s)",
                     (time.perf_counter() - t0) * 1000, current)
         return current
+
+    # ── product lifecycle state (lifecycle.py) ────────────────────────────
+    _STATE_DDL = (
+        ("new_7d", "INTEGER"), ("new_30d", "INTEGER"), ("stopped_7d", "INTEGER"),
+        ("last_stop", "TEXT"), ("comeback_at", "TEXT"), ("comeback_days", "INTEGER"),
+        ("state", "TEXT"), ("state_since", "TEXT"), ("state_reason", "TEXT"),
+    )
+
+    def product_lifecycle_stats(self, keys: Optional[list[str]] = None,
+                                today: Optional[date] = None) -> dict[str, dict]:
+        """Per-product counters for ``lifecycle.state``. Read-only.
+
+        Same ads as the product summary (stores only, dz). ``keys=None`` reads
+        every product. Also returns page_name / store_domain / hunter so a
+        report can show them."""
+        import lifecycle
+        today = today or algeria_today()
+        d7 = (today - timedelta(days=7)).isoformat()
+        d30 = (today - timedelta(days=30)).isoformat()
+        d_back = (today - timedelta(days=lifecycle.COMEBACK_WINDOW + 1)).isoformat()
+        p = self._ph()
+        base, base_params = self._build_ads_filter(stores_only=True)
+        select = (
+            f"SELECT product_key, SUM(is_active) AS active, COUNT(*) AS ads_count, "
+            f"MIN(start_date) AS first_launch, MAX(start_date) AS last_launch, "
+            f"MAX(days_active) AS max_days, "
+            f"SUM(CASE WHEN start_date >= {p} THEN 1 ELSE 0 END) AS new_7d, "
+            f"SUM(CASE WHEN start_date >= {p} THEN 1 ELSE 0 END) AS new_30d, "
+            f"SUM(CASE WHEN is_active = 0 AND stopped_at >= {p} THEN 1 ELSE 0 END) AS stopped_7d, "
+            f"MAX(stopped_at) AS last_stop, MAX(page_name) AS page_name, "
+            f"MAX(store_domain) AS store_domain, MAX(COALESCE(hunter_score, 0)) AS hunter "
+            f"FROM meta_ads {base} ")
+        ev_sql = (f"SELECT product_key, event, event_at, detail FROM ad_events "
+                  f"WHERE market = 'dz' AND event IN ('launched', 'resumed') AND event_at >= {p} ")
+        chunks = [None] if keys is None else [keys[i:i + 400] for i in range(0, len(keys), 400)]
+        out: dict[str, dict] = {}
+        events: list[dict] = []
+        for chunk in chunks:
+            if chunk is None:
+                rows = self._query(select + "AND product_key IS NOT NULL GROUP BY product_key",
+                                   (d7, d30, d7, *base_params))
+                events += self._query(ev_sql + "AND product_key IS NOT NULL", (d_back,))
+            elif chunk:
+                in_list = ", ".join([p] * len(chunk))
+                rows = self._query(select + f"AND product_key IN ({in_list}) GROUP BY product_key",
+                                   (d7, d30, d7, *base_params, *chunk))
+                events += self._query(ev_sql + f"AND product_key IN ({in_list})", (d_back, *chunk))
+            else:
+                rows = []
+            for r in rows:
+                r["comeback_at"], r["comeback_days"] = "", 0
+                out[r["product_key"]] = r
+        # Latest real comeback per product: a relaunch (new ad after all were
+        # stopped) or a resumed ad, after a pause long enough to be a restock.
+        for e in events:
+            row = out.get(e.get("product_key"))
+            if row is not None:
+                _apply_comeback(row, e)
+        return out
+
+    def _refresh_states(self, keys: Optional[list[str]]) -> None:
+        """Write lifecycle state into product_groups for these products (all
+        when ``keys`` is None). A failure only leaves the state empty."""
+        try:
+            import lifecycle
+            today = algeria_today()
+            stats = self.product_lifecycle_stats(keys, today)
+            cols = [c for c, _ in self._STATE_DDL]
+            rows = []
+            for pkey, s in stats.items():
+                st = lifecycle.state(s, today)
+                rows.append((int(s.get("new_7d") or 0), int(s.get("new_30d") or 0),
+                             int(s.get("stopped_7d") or 0), s.get("last_stop") or "",
+                             s.get("comeback_at") or "", int(s.get("comeback_days") or 0),
+                             st["code"], st["since"], st["reason"], pkey))
+            if not rows:
+                return
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                if self.is_postgres:
+                    from psycopg2.extras import execute_values
+                    casts = ["int", "int", "int", "text", "text", "int", "text", "text", "text"]
+                    sets = ", ".join(f"{c} = v.{c}::{t}" for c, t in zip(cols, casts))
+                    execute_values(
+                        cur, f"UPDATE product_groups AS pg SET {sets} FROM (VALUES %s) "
+                             f"AS v({', '.join(cols)}, product_key) "
+                             f"WHERE pg.product_key = v.product_key", rows, page_size=1000)
+                else:
+                    sets = ", ".join(f"{c} = ?" for c in cols)
+                    cur.executemany(f"UPDATE product_groups SET {sets} WHERE product_key = ?", rows)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("product state refresh failed: %s", exc)
 
     def _groups_lock_rw(self):
         """Serialises summary writers in this process (full rebuild vs per-key refresh)."""
@@ -2948,6 +3119,7 @@ class Database:
                 "last_stopped": last_stop.get(g["product_key"], ""),
             }
             out.append(ad)
+        self._attach_states(out, keys)
         # A product group can be found by several keywords: expose the union so
         # the grouped card shows every keyword behind it.
         if keys:
@@ -2967,6 +3139,32 @@ class Database:
                 ad["keywords"] = gk or []
                 ad["group"]["keywords"] = ad["keywords"]
         return self.attach_niches(out)
+
+    def _attach_states(self, items: list[dict], keys: list[str]) -> None:
+        """Put the lifecycle state of each product on its card: group.state =
+        {code, badge, label, since, reason}, empty code when not computed yet."""
+        import lifecycle
+        states: dict = {}
+        if keys:
+            p = self._ph()
+            try:
+                for r in self._query(
+                        f"SELECT product_key, state, state_since, state_reason FROM product_groups "
+                        f"WHERE product_key IN ({', '.join([p] * len(keys))})", tuple(keys)):
+                    states[str(r["product_key"])] = r
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("product state read failed: %s", exc)
+        for ad in items:
+            r = states.get(str((ad.get("group") or {}).get("key") or "")) or {}
+            code = str(r.get("state") or "")
+            code = code if code in lifecycle.BADGES else ""
+            ad.setdefault("group", {})["state"] = {
+                "code": code,
+                "badge": lifecycle.BADGES.get(code, ""),
+                "label": lifecycle.LABELS_AR.get(code, ""),
+                "since": str(r.get("state_since") or ""),
+                "reason": str(r.get("state_reason") or ""),
+            }
 
     def count_ad_groups(self, **filters) -> int:
         if self._summary_ready(filters):
@@ -3016,7 +3214,8 @@ class Database:
                   keywords: Optional[list[str]] = None,
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
-                  found_via: str = "", pixel_network: bool = False, platform: str = "") -> int:
+                  found_via: str = "", pixel_network: bool = False, platform: str = "",
+                  states: Optional[list[str]] = None) -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3026,6 +3225,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
+            states=states,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3034,7 +3234,8 @@ class Database:
                        target_id=target_id, user_id=user_id, min_product_ads=min_product_ads,
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
-                       found_via=found_via, pixel_network=pixel_network, platform=platform)
+                       found_via=found_via, pixel_network=pixel_network, platform=platform,
+                       states=states)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.

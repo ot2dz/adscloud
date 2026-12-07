@@ -48,6 +48,9 @@ function updateFiltersCount() {
   const pf = document.getElementById('platform-filter');
   if (pf && pf.value) n++;
   if (pf) pf.classList.toggle('border-blue-400', !!pf.value);
+  const sf = document.getElementById('state-filter');
+  if (sf && sf.value) n++;
+  if (sf) sf.classList.toggle('border-blue-400', !!sf.value);
   if (pixelNetworkOnly) n++;
   const pn = document.getElementById('pixel-network-filter');
   if (pn) {

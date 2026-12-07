@@ -197,6 +197,8 @@ async function loadAds(opts = {}) {
   if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
   const pf = (document.getElementById('platform-filter') || {}).value || '';
   if (pf) url += `&platform=${encodeURIComponent(pf)}`;
+  const sf = (document.getElementById('state-filter') || {}).value || '';
+  if (sf) url += `&state=${encodeURIComponent(sf)}`;
   if (pixelNetworkOnly) url += '&pixel_network=1';
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
@@ -841,6 +843,7 @@ function adCardHtml(raw, opts = {}) {
         <div class="flex items-center gap-2 flex-wrap text-[11.5px] font-bold">
           ${(!opts.noPrice && a.product_key) ? `<span class="px-2.5 py-1 rounded-lg bg-emerald-50">${priceBadgeHtml(raw)}</span>` : ''}
           ${countChip}
+          ${opts.plain ? '' : stateChipHtml(raw)}
         </div>
 
         ${a.body ? `<p class="text-[12.5px] text-slate-600 leading-relaxed line-clamp-2">${escT((raw.body || '').slice(0, 220))}</p>` : ''}
@@ -871,6 +874,21 @@ function adCardHtml(raw, opts = {}) {
         </div>
       </div>
     </article>`;
+}
+
+// Product lifecycle state (lifecycle.py): badge + label, the reason on hover.
+const STATE_CHIP_TONE = {
+  comeback: 'bg-purple-50 text-purple-800', scaling: 'bg-orange-50 text-orange-700',
+  winner: 'bg-emerald-100 text-emerald-800', paused: 'bg-amber-50 text-amber-800',
+  testing: 'bg-sky-50 text-sky-800', steady: 'bg-yellow-50 text-yellow-700',
+  fading: 'bg-rose-50 text-rose-700', stale: 'bg-slate-100 text-slate-600',
+  failed: 'bg-slate-100 text-slate-500', ended: 'bg-slate-100 text-slate-500',
+};
+function stateChipHtml(raw) {
+  const st = (raw.group || {}).state || {};
+  if (!st.code) return '';
+  const tone = STATE_CHIP_TONE[st.code] || 'bg-slate-100 text-slate-600';
+  return `<span class="px-2.5 py-1 rounded-lg ${tone}" title="${escT(st.reason || st.label)}">${escT(st.badge)} ${escT(st.label)}</span>`;
 }
 
 // Quick filters in the card menu: this page, this store, or both together.

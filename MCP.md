@@ -12,7 +12,7 @@ An MCP server that exposes the scraped Meta Ad Library bank to AI agents
 | Tool | What it returns |
 |---|---|
 | `stats_overview` | totals + top keywords |
-| `search_ads` | filtered ads (text / keyword / store / page / dates / active / min_days / sort / grouped) |
+| `search_ads` | filtered ads (text / keyword / store / page / dates / active / min_days / sort / grouped / state). Grouped rows carry the product state (comeback, scaling, winner…) |
 | `search_by_attributes` | text search for a product described by attributes (image workflow) |
 | `get_ad` | full details of one ad (body, video, advertiser, keywords, page/store totals) |
 | `list_competitors` | stores ranked by ads / winning / active / pages |

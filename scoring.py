@@ -16,11 +16,24 @@ guessed here. The label is a language-neutral code; the UI translates it.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import os
+from datetime import date, datetime, timezone
 
 # A product is "winning" when its persisted Hunter Score reaches this bar.
 # Stored in ``meta_ads.hunter_score`` so SQL presets can filter on it.
 WINNING_THRESHOLD = 70
+
+# v2 never lets these states reach "winning": a product stopping its ads, a
+# forgotten old ad, or one with nothing running cannot be a product to copy now.
+V2_CAPS = {"fading": 45, "stale": 45, "failed": 30, "ended": 40, "paused": 60}
+
+
+def hunter_version() -> int:
+    """Which formula writes ``hunter_score``: 1 (default) or 2.
+
+    Set ``HUNTER_VERSION=2`` only together with a forced backfill, so every
+    product is on the same scale."""
+    return 2 if str(os.environ.get("HUNTER_VERSION", "1")).strip() == "2" else 1
 
 
 def _parse_date(value) -> "datetime | None":
@@ -142,6 +155,101 @@ def hunter(ad: dict, now: "datetime | None" = None) -> dict:
         "label": _label(int(score)),
         "confirmed": kw_count >= 2,
         "parts": parts,
+    }
+
+
+def hunter_v2(group: dict, today: "date | None" = None) -> dict:
+    """Hunter Score v2: the Algerian COD experts' rules on the same 0-100 scale.
+
+    ``group`` holds the product counters of ``lifecycle.STAT_KEYS`` plus
+    ``count`` (ads), ``texts`` (distinct bodies) and ``keywords``. Age only
+    scores with fresh creatives; a comeback after a restock and new creatives
+    this week are the strongest signals; fading / stale / stopped products are
+    capped below the winning bar. Returns {score, label, confirmed, parts, state}.
+    """
+    import lifecycle
+    from datetime import timedelta
+    g = group or {}
+    today = today or datetime.now(timezone(timedelta(hours=1))).date()
+
+    def num(key):
+        try:
+            return int(g.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    active, total, texts, new_7d = num("active"), num("count"), num("texts"), num("new_7d")
+    kw_count = len({str(k).strip().lower() for k in (g.get("keywords") or []) if k})
+    st = lifecycle.state({**g, "ads_count": total}, today)
+    age = lifecycle._age(g.get("first_launch"), today)
+    since_launch = lifecycle._age(g.get("last_launch"), today)
+    renewed = since_launch is not None and age is not None and since_launch < age
+
+    score = 0
+    parts = []
+
+    def add(key, pts, value):
+        nonlocal score
+        score += pts
+        parts.append({"k": key, "pts": pts, "v": value})
+
+    # Age counts only with renewal [Haroune]: 15+ days and a new ad in 14 days.
+    # Weights tuned on production (7 Dec 2026): winners only in comeback /
+    # scaling / winner states.
+    if age is not None:
+        if age >= lifecycle.WINNER_MIN_AGE and renewed and since_launch <= 14:
+            add("age", 25, age)
+        elif age >= lifecycle.WINNER_MIN_AGE and renewed and since_launch <= 30:
+            add("age", 15, age)
+        elif age >= lifecycle.WINNER_MIN_AGE and since_launch is not None and since_launch < 60:
+            add("age", 8, age)
+        elif age < lifecycle.WINNER_MIN_AGE:
+            add("age", 10, age)
+        # 60+ days without a new ad: age is worth nothing.
+
+    if st["code"] == "comeback":
+        add("comeback", 15, num("comeback_days"))
+
+    if new_7d >= lifecycle.SCALING_NEW_7D:
+        add("scaling", 15, new_7d)
+    elif new_7d >= 1:
+        add("scaling", 8, new_7d)
+
+    if active >= 5:
+        add("active", 20, active)
+    elif active >= 3:
+        add("active", 12, active)
+    elif active >= 1:
+        add("active", 5, active)
+
+    if total >= 10:
+        add("depth", 10, total)
+    elif total >= 5:
+        add("depth", 5, total)
+
+    if texts >= 3:
+        add("creative", 10, texts)
+    elif texts == 2:
+        add("creative", 5, texts)
+
+    # Most ads come from the broad "whole market" scrape, so keywords are a
+    # weak signal now.
+    if kw_count >= 2:
+        add("lists", 10, kw_count)
+    elif kw_count == 1:
+        add("lists", 6, 1)
+
+    score = min(100, score)
+    cap = V2_CAPS.get(st["code"])
+    if cap is not None and score > cap:
+        parts.append({"k": "cap", "pts": cap - score, "v": st["code"]})
+        score = cap
+    return {
+        "score": int(score),
+        "label": _label(int(score)),
+        "confirmed": kw_count >= 2,
+        "parts": parts,
+        "state": st["code"],
     }
 
 
