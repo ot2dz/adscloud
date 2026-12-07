@@ -22,6 +22,7 @@ Standard library only. Configuration comes from environment variables, see
 README.md.
 """
 import base64
+import hashlib
 import hmac
 import json
 import logging
@@ -69,6 +70,7 @@ class Config:
         self.expected_asn = _env("EXPECTED_ASN", "AS327712")
         self.tg_token = _env("TELEGRAM_TOKEN")
         self.tg_chat = _env("TELEGRAM_CHAT_ID")
+        self.ui_password = _env("GATEWAY_UI_PASSWORD")
 
 
 CFG = Config()
@@ -407,6 +409,139 @@ class ProxyServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
 
+# ------------------------------------------------------------ web dashboard
+
+SESSION_DAYS = 7
+_LOGIN_TRIES = {}
+_LOGIN_LOCK = threading.Lock()
+
+
+def _session_key():
+    # Changes when the password or admin token changes, so old cookies die with it.
+    return hashlib.sha256(f"ui|{CFG.ui_password}|{CFG.admin_token}".encode()).digest()
+
+
+def make_session():
+    exp = str(int(time.time()) + SESSION_DAYS * 86400)
+    return exp + "." + hmac.new(_session_key(), exp.encode(), hashlib.sha256).hexdigest()
+
+
+def session_ok(value):
+    if not CFG.ui_password or not value or "." not in value:
+        return False
+    exp, _, sig = value.partition(".")
+    good = hmac.new(_session_key(), exp.encode(), hashlib.sha256).hexdigest()
+    return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig, good)
+
+
+def login_allowed(ip):
+    """At most 5 failed tries per address and 30 overall per 10 minutes."""
+    now = time.time()
+    with _LOGIN_LOCK:
+        for k in list(_LOGIN_TRIES):
+            _LOGIN_TRIES[k] = [t for t in _LOGIN_TRIES[k] if now - t < 600]
+            if not _LOGIN_TRIES[k]:
+                del _LOGIN_TRIES[k]
+        total = sum(len(v) for v in _LOGIN_TRIES.values())
+        return len(_LOGIN_TRIES.get(ip, [])) < 5 and total < 30
+
+
+def login_failed(ip):
+    with _LOGIN_LOCK:
+        _LOGIN_TRIES.setdefault(ip, []).append(time.time())
+
+
+_CSS = """
+:root{--bg:#f4f6fb;--card:#fff;--text:#132033;--muted:#5d6b80;--line:#e2e8f0;--accent:#174ea6;
+--ok:#0f7b45;--okbg:#e6f6ee;--bad:#b42318;--badbg:#fdecea;--warnbg:#fff7e6;--warn:#9a5b00}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1520;--card:#171f2d;--text:#e6ebf2;--muted:#94a3b8;
+--line:#263246;--accent:#6ea2ff;--ok:#4ade80;--okbg:#10301f;--bad:#f87171;--badbg:#3a1616;--warnbg:#33260f;--warn:#fbbf24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.6}
+.wrap{max-width:860px;margin:0 auto;padding:24px 16px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--muted);font-size:14px;margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.k{color:var(--muted);font-size:13px}.v{font-size:20px;font-weight:700;direction:ltr;text-align:right}
+.badge{display:inline-block;padding:6px 12px;border-radius:999px;font-weight:700;font-size:15px}
+.ok{background:var(--okbg);color:var(--ok)}.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 18px;cursor:pointer;background:var(--accent);color:#fff}
+button.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:wait}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:right}
+th{color:var(--muted);font-weight:600}td.n{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+input{font:inherit;width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin:8px 0 14px}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.err{color:var(--bad);font-weight:700}.mono{font-family:ui-monospace,Menlo,monospace;direction:ltr}
+"""
+
+LOGIN_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>بوابة التابلت</title><style>%s</style></head>
+<body><div class="wrap" style="max-width:380px;padding-top:12vh"><div class="card">
+<h1>📶 بوابة التابلت</h1><p class="sub">أدخل كلمة السر لعرض لوحة التحكم.</p>
+<form method="post" action="/login"><label class="k" for="p">كلمة السر</label>
+<input id="p" name="password" type="password" autocomplete="current-password" autofocus required>
+%s<button type="submit" style="width:100%%">دخول</button></form></div></div></body></html>"""
+
+DASH_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>بوابة التابلت</title><style>%s</style></head>
+<body><div class="wrap">
+<div class="row"><div><h1>📶 بوابة التابلت</h1><p class="sub">بروكسي الشريحة وتدوير الـIP لكل المشاريع. تتحدث كل 10 ثوانٍ.</p></div>
+<form method="post" action="/logout"><button class="ghost" type="submit">خروج</button></form></div>
+
+<div class="card"><div class="row"><span id="state" class="badge warn">… جاري التحميل</span>
+<button id="rot" type="button">🔄 تدوير الـIP الآن</button></div>
+<p id="problem" class="err" style="margin:12px 0 0"></p><p id="msg" class="sub" style="margin:8px 0 0"></p></div>
+
+<div class="card"><div class="grid">
+<div><div class="k">الـIP الحالي</div><div class="v" id="ip">—</div></div>
+<div><div class="k">الشبكة</div><div class="v" id="asn" style="font-size:15px">—</div></div>
+<div><div class="k">آخر فحص</div><div class="v" id="checked">—</div></div>
+<div><div class="k">آخر تدوير</div><div class="v" id="lastrot">—</div></div>
+</div></div>
+
+<div class="card"><h2 style="font-size:17px;margin:0 0 10px">المشاريع</h2>
+<table><thead><tr><th>المشروع</th><th>اتصالات</th><th>بيانات</th><th>فشل</th><th>طلبات تدوير</th><th>تدويرات</th></tr></thead>
+<tbody id="projects"><tr><td colspan="6" class="k">لا يوجد استعمال بعد</td></tr></tbody></table></div>
+
+<div class="card"><h2 style="font-size:17px;margin:0 0 6px">الاستعمال من مشروع</h2>
+<p class="k" style="margin:0">البروكسي: <span class="mono" id="phost"></span> · الواجهة: <span class="mono" id="api"></span><br>
+كلمة سر كل مشروع في متغير <span class="mono">GATEWAY_TOKENS</span> على Coolify.</p></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const ago=s=>s==null?'—':s<60?s+' ث':s<3600?Math.round(s/60)+' د':Math.round(s/3600)+' س';
+const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB';
+$('phost').textContent=location.hostname+':8888';$('api').textContent=location.origin;
+async function load(){
+  let d;try{const r=await fetch('/status',{cache:'no-store'});if(r.status===401){location.reload();return}d=await r.json()}
+  catch(e){$('state').className='badge bad';$('state').textContent='تعذّر الاتصال بالبوابة';return}
+  const st=$('state');
+  if(d.rotating){st.className='badge warn';st.textContent='🔄 التدوير جارٍ…'}
+  else if(d.ok){st.className='badge ok';st.textContent='🟢 يعمل بشكل سليم'}
+  else{st.className='badge bad';st.textContent='🔴 يوجد عطل'}
+  $('problem').textContent=d.problem||'';
+  $('ip').textContent=d.ip||'—';$('asn').textContent=d.asn||'—';
+  $('checked').textContent=ago(d.checked_ago);$('lastrot').textContent=ago(d.last_rotation_ago);
+  const rows=Object.entries(d.projects||{});
+  $('projects').innerHTML=rows.length?'':'<tr><td colspan="6" class="k">لا يوجد استعمال بعد</td></tr>';
+  for(const [name,s] of rows){const tr=document.createElement('tr');
+    for(const v of [name,s.connections,size(s.bytes),s.failed,s.rotate_requests,s.rotations]){
+      const td=document.createElement('td');td.textContent=v;if(v!==name)td.className='n';tr.appendChild(td)}
+    $('projects').appendChild(tr)}
+}
+$('rot').onclick=async()=>{
+  if(!confirm('تغيير الـIP يقطع اتصالات كل المشاريع لنحو 30 ثانية. متابعة؟'))return;
+  const b=$('rot');b.disabled=true;$('msg').textContent='جاري التدوير، انتظر حتى دقيقتين…';
+  try{const r=await fetch('/rotate',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"force":true}'});
+    const d=await r.json();
+    $('msg').textContent=d.ok?(d.skipped?'لم يُدوَّر: '+d.reason:'✅ تم: '+d.old_ip+' ← '+d.new_ip+' خلال '+d.seconds+' ث'):'❌ فشل التدوير: '+d.error}
+  catch(e){$('msg').textContent='❌ انقطع الاتصال أثناء التدوير، حدّث الصفحة بعد قليل'}
+  b.disabled=false;load()};
+load();setInterval(load,10000);
+</script></body></html>"""
+
+
 # ----------------------------------------------------------------------- API
 
 class ApiHandler(BaseHTTPRequestHandler):
@@ -423,7 +558,46 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_html(self, code, html, headers=()):
+        data = html.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def redirect(self, cookie=None):
+        self.send_response(303)
+        self.send_header("Location", "/")
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def cookie_session(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "gw_session":
+                return session_ok(v)
+        return False
+
+    def client_ip(self):
+        fwd = self.headers.get("X-Forwarded-For", "")
+        return fwd.split(",")[-1].strip() if fwd else self.client_address[0]
+
+    def login_page(self, code=200, error=""):
+        msg = f'<p class="err">{error}</p>' if error else ""
+        if not CFG.ui_password:
+            msg = '<p class="err">لوحة التحكم غير مفعّلة: اضبط GATEWAY_UI_PASSWORD</p>'
+        return self.send_html(code, LOGIN_HTML % (_CSS, msg))
+
     def project(self):
+        if self.cookie_session():
+            return "admin"
         auth = self.headers.get("Authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("X-Gateway-Token", "")
         return project_for(token.strip())
@@ -432,6 +606,10 @@ class ApiHandler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/health":
             return self.send(200, {"ok": S.problem is None, "rotating": not S.ready.is_set()})
+        if path == "/":
+            if self.cookie_session():
+                return self.send_html(200, DASH_HTML % _CSS)
+            return self.login_page()
         project = self.project()
         if not project:
             return self.send(401, {"error": "missing or wrong token"})
@@ -456,6 +634,23 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/login":
+            ip = self.client_ip()
+            if not CFG.ui_password:
+                return self.login_page(403)
+            if not login_allowed(ip):
+                return self.login_page(429, "محاولات كثيرة. انتظر 10 دقائق ثم أعد المحاولة.")
+            n = min(int(self.headers.get("Content-Length") or 0), 4096)
+            form = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+            given = (form.get("password") or [""])[0]
+            if not hmac.compare_digest(given.encode(), CFG.ui_password.encode()):
+                login_failed(ip)
+                log.warning("dashboard: wrong password from %s", ip)
+                return self.login_page(401, "كلمة السر غير صحيحة.")
+            return self.redirect(f"gw_session={make_session()}; Path=/; Max-Age={SESSION_DAYS * 86400}; "
+                                 "HttpOnly; Secure; SameSite=Strict")
+        if path == "/logout":
+            return self.redirect("gw_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
         project = self.project()
         if not project:
             return self.send(401, {"error": "missing or wrong token"})

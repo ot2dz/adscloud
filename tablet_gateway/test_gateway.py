@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -214,6 +215,79 @@ class GatewayTest(unittest.TestCase):
         self.assertNotIn("projects", body)  # a project sees only itself
         gw.S.bump("spy", "connections")
         self.assertIn("spy", self._req("GET", "/status", "adm")[1]["projects"])
+
+
+class DashboardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cfg = mock.patch.multiple(gw.CFG, tokens={"tok-a": "shop"}, admin_token="adm",
+                                      ui_password="pass-123", tg_token="", tg_chat="")
+        cls.cfg.start()
+        cls.api = ThreadingHTTPServer(("127.0.0.1", 0), gw.ApiHandler)
+        cls.port = _serve(cls.api)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.shutdown()
+        cls.cfg.stop()
+
+    def setUp(self):
+        gw.S.__init__()
+        gw._LOGIN_TRIES.clear()
+
+    def call(self, method, path, body=None, cookie=None, form=False):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        data = None
+        if body is not None:
+            data = urllib.parse.urlencode(body).encode() if form else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, method=method)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        try:
+            r = urllib.request.build_opener(NoRedirect).open(req, timeout=5)
+        except urllib.error.HTTPError as e:
+            r = e
+        return r.status if hasattr(r, "status") else r.code, r.headers, r.read().decode()
+
+    def login(self, pw):
+        code, headers, _ = self.call("POST", "/login", {"password": pw}, form=True)
+        cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+        return code, cookie
+
+    def test_root_shows_login_not_json(self):
+        code, _, html = self.call("GET", "/")
+        self.assertEqual(code, 200)
+        self.assertIn('type="password"', html)
+
+    def test_wrong_password_is_refused_and_throttled(self):
+        for _ in range(5):
+            self.assertEqual(self.login("nope")[0], 401)
+        self.assertEqual(self.login("pass-123")[0], 429)  # even the right one, for 10 minutes
+
+    def test_login_opens_dashboard_and_admin_api(self):
+        code, cookie = self.login("pass-123")
+        self.assertEqual(code, 303)
+        self.assertTrue(cookie.startswith("gw_session="))
+        _, _, html = self.call("GET", "/", cookie=cookie)
+        self.assertIn("تدوير الـIP الآن", html)
+        gw.S.bump("shop", "connections")
+        code, _, body = self.call("GET", "/status", cookie=cookie)
+        self.assertIn("shop", json.loads(body)["projects"])
+        ok = {"ok": True, "old_ip": "1.1.1.1", "new_ip": "2.2.2.2", "seconds": 20, "error": None}
+        with mock.patch.object(gw, "do_rotate", return_value=ok) as d:
+            gw.S.last_rotate = time.time()  # dashboard forces past the interval
+            code, _, body = self.call("POST", "/rotate", {"force": True}, cookie=cookie)
+        self.assertEqual((code, json.loads(body)["new_ip"], d.call_count), (200, "2.2.2.2", 1))
+
+    def test_forged_or_expired_cookie_is_refused(self):
+        for bad in ("gw_session=123.abc", f"gw_session={int(time.time()) - 10}.x", "gw_session="):
+            self.assertEqual(self.call("GET", "/status", cookie=bad)[0], 401)
+            self.assertIn('type="password"', self.call("GET", "/", cookie=bad)[2])
+        old = gw.make_session()
+        with mock.patch.object(gw.CFG, "ui_password", "changed"):
+            self.assertFalse(gw.session_ok(old))  # changing the password logs everyone out
 
 
 if __name__ == "__main__":
