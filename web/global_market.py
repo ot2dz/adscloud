@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Foreign market side tab: manual scans of non-Algerian stores.
+"""Foreign market side tab: manual scans outside Algeria.
 
-Ads here live in the same bank with ``market='global'`` and never appear in
-the Algerian dashboard. Everything (country=ALL, every language, every CTA)
-is allowed, and there is no scheduled scanning — the user presses scan.
+Two kinds of targets: a store domain (country=ALL) or a keyword searched in
+one country (Egypt, Morocco...), to spot products that win abroad before
+they reach Algeria. Ads here live in the same bank with ``market='global'``
+and never appear in the Algerian dashboard. Every language and CTA is kept,
+and there is no scheduled scanning: the user presses scan.
 """
 from __future__ import annotations
 
@@ -15,7 +17,8 @@ from datetime import datetime
 from flask import Blueprint, g, jsonify, request, send_file
 
 from db import db
-from pages import clean_domain, resolve_target_url
+import lifecycle
+from pages import clean_domain, keyword_url, resolve_target_url
 from scrape_manager import job_wakeup, manager
 from web.common import login_required, _scan_allowed, _scope_user_id, _target_allowed
 
@@ -25,6 +28,19 @@ bp = Blueprint("global_market", __name__)
 
 GLOBAL_MARKET = "global"
 GLOBAL_COUNTRY = "ALL"
+
+# Countries a keyword can be searched in (Meta Ad Library country codes).
+COUNTRIES = {
+    "EG": "مصر", "MA": "المغرب", "TN": "تونس", "LY": "ليبيا", "SA": "السعودية",
+    "AE": "الإمارات", "IQ": "العراق", "JO": "الأردن", "KW": "الكويت",
+    "QA": "قطر", "OM": "عُمان", "FR": "فرنسا", "TR": "تركيا", "US": "أمريكا",
+}
+
+
+def _states_arg() -> list[str]:
+    raw = request.args.get("state") or ""
+    return [x.strip() for x in raw.split(",")
+            if x.strip() in lifecycle.ORDER and x.strip() != "unknown"]
 
 
 def _access(target_id: int):
@@ -40,12 +56,22 @@ def _access(target_id: int):
 def _queue_scan(t: dict, source: str):
     if db.has_open_job(t["id"]):
         return None
-    url = resolve_target_url("domain", t["target_value"], country=GLOBAL_COUNTRY)
-    job_id = db.create_job(
-        query=t["target_value"], url=url, country=GLOBAL_COUNTRY,
-        stores_only=True, source=source, target_id=t["id"],
-        incremental=False, market=GLOBAL_MARKET,
-    )
+    if (t.get("type") or "domain") == "keyword":
+        # Exact phrase in one country, stores only: what sells there now.
+        country = (t.get("country") or "EG").upper()
+        url = keyword_url(t["target_value"], country=country, exact_phrase=True)
+        job_id = db.create_job(
+            query=t["target_value"], url=url, country=country, exact_phrase=True,
+            stores_only=True, source=source, target_id=t["id"],
+            incremental=False, market=GLOBAL_MARKET,
+        )
+    else:
+        url = resolve_target_url("domain", t["target_value"], country=GLOBAL_COUNTRY)
+        job_id = db.create_job(
+            query=t["target_value"], url=url, country=GLOBAL_COUNTRY,
+            stores_only=True, source=source, target_id=t["id"],
+            incremental=False, market=GLOBAL_MARKET,
+        )
     db.update_target_scraped(t["id"])
     job_wakeup.set()
     return job_id
@@ -62,6 +88,8 @@ def api_global_targets():
 def api_add_global_target():
     cfg = request.get_json(force=True, silent=True) or {}
     raw = (cfg.get("value") or cfg.get("target_value") or "").strip()
+    if (cfg.get("kind") or "domain") == "keyword":
+        return _add_keyword_target(cfg, raw)
     if not raw or len(raw) > 500:
         return jsonify({"ok": False, "error": "اكتب دومين المتجر الخارجي"}), 400
     dom = clean_domain(raw)
@@ -77,6 +105,30 @@ def api_add_global_target():
     if not created:
         return jsonify({"ok": False, "error": "هذا المتجر مضاف بالفعل في السوق الخارجي"}), 400
     return jsonify({"ok": True, "target_id": tid})
+
+
+def _add_keyword_target(cfg: dict, raw: str):
+    kw = " ".join(raw.split())
+    if len(kw) < 2 or len(kw) > 80:
+        return jsonify({"ok": False, "error": "اكتب كلمة بحث (2 إلى 80 حرفاً)"}), 400
+    country = str(cfg.get("country") or "").strip().upper()
+    if country not in COUNTRIES:
+        return jsonify({"ok": False, "error": "اختر دولة من القائمة"}), 400
+    if not _target_allowed(g.user):
+        return jsonify({"ok": False, "error": "وصلت للحد الأقصى من المنافسين"}), 429
+    label = (cfg.get("label") or "").strip()[:120] or f"{kw} — {COUNTRIES[country]}"
+    tid, created = db.add_user_target(
+        int(g.user["id"]), "keyword", kw, label=label, country=country,
+        interval_hours=0, source="global_dashboard", market=GLOBAL_MARKET)
+    if not created:
+        return jsonify({"ok": False, "error": "هذه الكلمة مضافة بالفعل لهذه الدولة"}), 400
+    return jsonify({"ok": True, "target_id": tid})
+
+
+@bp.route("/api/global/countries", methods=["GET"])
+@login_required
+def api_global_countries():
+    return jsonify({"countries": [{"code": c, "name": n} for c, n in COUNTRIES.items()]})
 
 
 @bp.route("/api/global/targets/<int:target_id>", methods=["DELETE"])
@@ -153,13 +205,25 @@ def api_global_products():
     limit = max(1, min(_int("limit", 60), 200))
     offset = max(0, _int("offset", 0))
     min_ads = max(0, _int("min_ads", 0))
+    country = (request.args.get("country") or "").strip().upper()
+    country = country if country in COUNTRIES or country == GLOBAL_COUNTRY else ""
+    keyword = (request.args.get("keyword") or "").strip()
+    states = _states_arg()
+    db.refresh_global_states()
     filters = dict(
         market=GLOBAL_MARKET, store_domain=store, search=search,
         sort_by=sort, min_product_ads=min_ads,
     )
+    if country:
+        filters["country"] = country
+    if keyword:
+        filters["keywords"] = [keyword]
+    if states:
+        filters["states"] = states
     rows = db.attach_entity_stats(db.get_ad_groups(limit=limit, offset=offset, **filters))
     total_groups = db.count_ad_groups(**{k: v for k, v in filters.items() if k != "sort_by"})
-    total_ads = db.count_ads(market=GLOBAL_MARKET, store_domain=store, search=search)
+    total_ads = db.count_ads(**{k: v for k, v in filters.items()
+                                if k not in ("sort_by", "min_product_ads")})
     return jsonify({"products": rows, "total": total_groups, "total_ads": total_ads,
                     "market": GLOBAL_MARKET})
 
@@ -168,13 +232,24 @@ def api_global_products():
 @login_required
 def api_global_products_csv():
     store = (request.args.get("store") or "").strip()
+    country = (request.args.get("country") or "").strip().upper()
+    keyword = (request.args.get("keyword") or "").strip()
+    states = _states_arg()
+    db.refresh_global_states()
+    extra = {}
+    if country in COUNTRIES or country == GLOBAL_COUNTRY:
+        extra["country"] = country
+    if keyword:
+        extra["keywords"] = [keyword]
+    if states:
+        extra["states"] = states
     rows = db.attach_entity_stats(db.get_ad_groups(
         limit=2000, offset=0, sort_by="most_collated", market=GLOBAL_MARKET,
-        store_domain=store))
+        store_domain=store, **extra))
     buf = io.StringIO()
     cols = ["product_key", "page_name", "store_domain", "body", "link_url",
             "ads_count", "active_ads", "first_launch", "last_launch",
-            "max_days", "texts", "hunter_score"]
+            "max_days", "texts", "hunter_score", "state", "state_reason"]
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
     for r in rows:
@@ -192,6 +267,8 @@ def api_global_products_csv():
             "max_days": g.get("max_days", 0),
             "texts": g.get("texts", 0),
             "hunter_score": r.get("hunter_score", 0),
+            "state": (g.get("state") or {}).get("label", ""),
+            "state_reason": (g.get("state") or {}).get("reason", ""),
         })
     data = io.BytesIO(buf.getvalue().encode("utf-8-sig"))
     return send_file(data, mimetype="text/csv", as_attachment=True,

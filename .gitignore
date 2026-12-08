@@ -15,3 +15,6 @@ meta_ads.sqlite
 .dev-secret
 dev.py
 run.cmd
+
+# private notes with secrets (never committed)
+MCP_CONNECT_PRIVATE.md

@@ -685,6 +685,16 @@ class Database:
             hunter INTEGER
         )
         """)
+        # Lifecycle state of foreign-market products (the summary above is the
+        # Algerian bank only). Derived data, refreshed when the tab is read.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS global_product_states (
+            product_key TEXT PRIMARY KEY,
+            state TEXT,
+            state_since TEXT,
+            state_reason TEXT
+        )
+        """)
         # Lifecycle state per product (lifecycle.py), filled after each summary write.
         for col, ddl in self._STATE_DDL:
             try:
@@ -2062,7 +2072,8 @@ class Database:
                            niches: Optional[list[str]] = None,
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
                            price_state: str = "", found_via: str = "", pixel_network: bool = False,
-                           platform: str = "", states: Optional[list[str]] = None) -> tuple[str, list]:
+                           platform: str = "", states: Optional[list[str]] = None,
+                           country: str = "") -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -2078,9 +2089,16 @@ class Database:
             # Product lifecycle state (lifecycle.py), kept in the product summary.
             ss = [str(x).strip() for x in states if str(x).strip()]
             if ss:
-                where.append(f"product_key IN (SELECT product_key FROM product_groups "
+                table = ("global_product_states" if str(market or "").lower() == "global"
+                         else "product_groups")
+                where.append(f"product_key IN (SELECT product_key FROM {table} "
                              f"WHERE state IN ({', '.join([p] * len(ss))}))")
                 params.extend(ss)
+
+        if country:
+            # Country the ad was collected for (foreign market keyword scans).
+            where.append(f"country = {p}")
+            params.append(str(country).strip().upper())
 
         if pixel_network:
             # Stores sharing a Facebook / TikTok pixel with another store
@@ -2208,7 +2226,8 @@ class Database:
                 niches: Optional[list[str]] = None,
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
                 price_state: str = "", found_via: str = "", pixel_network: bool = False,
-                platform: str = "", states: Optional[list[str]] = None) -> list[dict]:
+                platform: str = "", states: Optional[list[str]] = None,
+                country: str = "") -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2219,7 +2238,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states,
+            states=states, country=country,
         )
 
         order_map = {
@@ -2937,7 +2956,8 @@ class Database:
     )
 
     def product_lifecycle_stats(self, keys: Optional[list[str]] = None,
-                                today: Optional[date] = None) -> dict[str, dict]:
+                                today: Optional[date] = None,
+                                market: str = "dz") -> dict[str, dict]:
         """Per-product counters for ``lifecycle.state``. Read-only.
 
         Same ads as the product summary (stores only, dz). ``keys=None`` reads
@@ -2949,7 +2969,8 @@ class Database:
         d30 = (today - timedelta(days=30)).isoformat()
         d_back = (today - timedelta(days=lifecycle.COMEBACK_WINDOW + 1)).isoformat()
         p = self._ph()
-        base, base_params = self._build_ads_filter(stores_only=True)
+        mkt = "global" if str(market).lower() == "global" else "dz"
+        base, base_params = self._build_ads_filter(stores_only=True, market=mkt)
         select = (
             f"SELECT product_key, SUM(is_active) AS active, COUNT(*) AS ads_count, "
             f"MIN(start_date) AS first_launch, MAX(start_date) AS last_launch, "
@@ -2961,7 +2982,7 @@ class Database:
             f"MAX(store_domain) AS store_domain, MAX(COALESCE(hunter_score, 0)) AS hunter "
             f"FROM meta_ads {base} ")
         ev_sql = (f"SELECT product_key, event, event_at, detail FROM ad_events "
-                  f"WHERE market = 'dz' AND event IN ('launched', 'resumed') AND event_at >= {p} ")
+                  f"WHERE market = '{mkt}' AND event IN ('launched', 'resumed') AND event_at >= {p} ")
         chunks = [None] if keys is None else [keys[i:i + 400] for i in range(0, len(keys), 400)]
         out: dict[str, dict] = {}
         events: list[dict] = []
@@ -3024,6 +3045,59 @@ class Database:
                 conn.close()
         except Exception as exc:  # noqa: BLE001
             logger.warning("product state refresh failed: %s", exc)
+
+    GLOBAL_STATES_MAX_AGE_S = 120
+
+    def refresh_global_states(self, force: bool = False) -> int:
+        """Recompute the lifecycle state of every foreign-market product.
+        Skipped when done less than GLOBAL_STATES_MAX_AGE_S ago (unless
+        ``force``). Returns the number of products written."""
+        now = time.monotonic()
+        last = getattr(self, "_global_states_at", None)
+        if not force and last is not None and now - last < self.GLOBAL_STATES_MAX_AGE_S:
+            return 0
+        self._global_states_at = now
+        try:
+            import lifecycle
+            today = algeria_today()
+            stats = self.product_lifecycle_stats(None, today, market="global")
+            rows = []
+            for pkey, s in stats.items():
+                st = lifecycle.state(s, today)
+                rows.append((pkey, st["code"], st["since"], st["reason"]))
+            self._write_global_states(rows)
+            return len(rows)
+        except Exception as exc:  # noqa: BLE001
+            self._global_states_at = None
+            logger.warning("foreign product state refresh failed: %s", exc)
+            return 0
+
+    @_invalidates_cache
+    def _write_global_states(self, rows: list[tuple]) -> None:
+        p = self._ph()
+        conn = self._connect()
+        try:
+            cur = conn.cursor()
+            if self.is_postgres:
+                cur.execute("BEGIN")
+            try:
+                cur.execute("DELETE FROM global_product_states")
+                if rows:
+                    if self.is_postgres:
+                        from psycopg2.extras import execute_values
+                        execute_values(cur, "INSERT INTO global_product_states "
+                                            "(product_key, state, state_since, state_reason) VALUES %s",
+                                       rows, page_size=1000)
+                    else:
+                        cur.executemany(f"INSERT INTO global_product_states "
+                                        f"(product_key, state, state_since, state_reason) "
+                                        f"VALUES ({p},{p},{p},{p})", rows)
+                cur.execute("COMMIT") if self.is_postgres else conn.commit()
+            except Exception:
+                cur.execute("ROLLBACK") if self.is_postgres else conn.rollback()
+                raise
+        finally:
+            conn.close()
 
     def _groups_lock_rw(self):
         """Serialises summary writers in this process (full rebuild vs per-key refresh)."""
@@ -3119,7 +3193,7 @@ class Database:
                 "last_stopped": last_stop.get(g["product_key"], ""),
             }
             out.append(ad)
-        self._attach_states(out, keys)
+        self._attach_states(out, keys, market=str(filters.get("market") or "dz"))
         # A product group can be found by several keywords: expose the union so
         # the grouped card shows every keyword behind it.
         if keys:
@@ -3140,7 +3214,7 @@ class Database:
                 ad["group"]["keywords"] = ad["keywords"]
         return self.attach_niches(out)
 
-    def _attach_states(self, items: list[dict], keys: list[str]) -> None:
+    def _attach_states(self, items: list[dict], keys: list[str], market: str = "dz") -> None:
         """Put the lifecycle state of each product on its card: group.state =
         {code, badge, label, since, reason}, empty code when not computed yet."""
         import lifecycle
@@ -3149,7 +3223,8 @@ class Database:
             p = self._ph()
             try:
                 for r in self._query(
-                        f"SELECT product_key, state, state_since, state_reason FROM product_groups "
+                        f"SELECT product_key, state, state_since, state_reason FROM "
+                        f"{'global_product_states' if market.lower() == 'global' else 'product_groups'} "
                         f"WHERE product_key IN ({', '.join([p] * len(keys))})", tuple(keys)):
                     states[str(r["product_key"])] = r
             except Exception as exc:  # noqa: BLE001
@@ -3215,7 +3290,7 @@ class Database:
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
                   found_via: str = "", pixel_network: bool = False, platform: str = "",
-                  states: Optional[list[str]] = None) -> int:
+                  states: Optional[list[str]] = None, country: str = "") -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3225,7 +3300,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states,
+            states=states, country=country,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3235,7 +3310,7 @@ class Database:
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
                        found_via=found_via, pixel_network=pixel_network, platform=platform,
-                       states=states)
+                       states=states, country=country)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.
@@ -3933,9 +4008,10 @@ class Database:
         p = self._ph()
         mkt = "global" if str(market).lower() == "global" else "dz"
         if mkt == "global":
+            # The same keyword can be followed in several countries.
             dup = self._query_one(
-                f"SELECT id FROM targets WHERE type={p} AND target_value={p} AND market={p}",
-                (typ, val, mkt))
+                f"SELECT id FROM targets WHERE type={p} AND target_value={p} AND market={p} "
+                f"AND COALESCE(country, 'ALL') = {p}", (typ, val, mkt, (country or "ALL").upper()))
         else:
             dup = self._query_one(
                 f"SELECT id FROM targets WHERE type={p} AND target_value={p} "
@@ -4003,13 +4079,17 @@ class Database:
         return self._query_one(f"SELECT * FROM targets WHERE id={self._ph()}", (int(target_id),))
 
     def find_target(self, type: str, target_value: str,
-                    market: Optional[str] = None) -> Optional[dict]:
+                    market: Optional[str] = None, country: str = "") -> Optional[dict]:
         p = self._ph()
         typ = (type or "").strip().lower()
         val = (target_value or "").strip()
         if market:
             mkt = str(market).lower()
             if mkt == "global":
+                if country:
+                    return self._query_one(
+                        f"SELECT * FROM targets WHERE type={p} AND target_value={p} AND market={p} "
+                        f"AND COALESCE(country, 'ALL') = {p}", (typ, val, mkt, country.upper()))
                 return self._query_one(
                     f"SELECT * FROM targets WHERE type={p} AND target_value={p} AND market={p}",
                     (typ, val, mkt))
@@ -4039,7 +4119,8 @@ class Database:
         val = (target_value or "").strip()
         self.add_target(type=typ, target_value=val, label=label or val, country=country,
                         interval_hours=interval_hours, market=market)
-        t = self.find_target(typ, val, market=market)
+        t = self.find_target(typ, val, market=market,
+                             country=(country if str(market).lower() == "global" else ""))
         tid = int(t["id"])
         p = self._ph()
         existing = self._query_one(
@@ -4375,6 +4456,11 @@ class Database:
                 row = self._query_one(
                     f"SELECT COUNT(*) AS c FROM meta_ads WHERE ({mcond}) "
                     f"AND (store_domain = {p} OR query = {p})", (val, val))
+            elif mkt == "global":
+                # A foreign keyword is followed per country.
+                row = self._query_one(
+                    f"SELECT COUNT(*) AS c FROM meta_ads WHERE ({mcond}) AND query = {p} "
+                    f"AND country = {p}", (val, (t.get("country") or "ALL").upper()))
             else:
                 row = self._query_one(
                     f"SELECT COUNT(*) AS c FROM meta_ads WHERE ({mcond}) AND query = {p}", (val,))

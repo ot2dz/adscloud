@@ -1,5 +1,26 @@
-// Foreign market side tab: manual store scans + product analysis.
+// Foreign market side tab: keyword-per-country and store scans + product analysis.
+let GLOBAL_COUNTRIES = null;
+
+async function loadGlobalCountries() {
+  if (!GLOBAL_COUNTRIES) {
+    const r = await fetch('/api/global/countries');
+    const d = await r.json().catch(() => ({}));
+    GLOBAL_COUNTRIES = d.countries || [];
+  }
+  const opts = GLOBAL_COUNTRIES.map(c => `<option value="${escT(c.code)}">${escT(c.name)} (${escT(c.code)})</option>`).join('');
+  const add = document.getElementById('global-kw-country');
+  if (add && !add.options.length) add.innerHTML = opts;
+  const filt = document.getElementById('global-country-filter');
+  if (filt && filt.options.length <= 1) filt.innerHTML = '<option value="">🌍 كل الدول</option>' + opts;
+}
+
+function globalCountryName(code) {
+  const c = (GLOBAL_COUNTRIES || []).find(x => x.code === code);
+  return c ? c.name : (code === 'ALL' ? 'كل الدول' : (code || ''));
+}
+
 async function loadGlobal() {
+  await loadGlobalCountries();
   await loadGlobalTargets();
   await loadGlobalStores();
   await loadGlobalProducts();
@@ -9,19 +30,27 @@ async function loadGlobalTargets() {
   const r = await fetch('/api/global/targets');
   const d = await r.json();
   const rows = d.targets || [];
+  const kwSel = document.getElementById('global-keyword-filter');
+  if (kwSel) {
+    const cur = kwSel.value;
+    const kws = [...new Set(rows.filter(t => t.type === 'keyword').map(t => t.target_value))];
+    kwSel.innerHTML = '<option value="">🔤 كل الكلمات</option>' + kws.map(k => `<option value="${escT(k)}">${escT(k)}</option>`).join('');
+    if (cur && kws.includes(cur)) kwSel.value = cur;
+  }
   const el = document.getElementById('global-targets-list');
   const counter = document.getElementById('global-targets-count');
   if (counter) counter.innerText = rows.length ? `(${rows.length})` : '';
   if (!rows.length) {
-    el.innerHTML = '<tr><td colspan="4" class="py-8 text-center text-slate-500 font-bold">لا توجد متاجر خارجية بعد. أضف دوميناً في الأعلى.</td></tr>';
+    el.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-500 font-bold">لا شيء بعد. أضف كلمة في دولة أو دومين متجر في الأعلى.</td></tr>';
     return;
   }
   el.innerHTML = rows.map(t => `
     <tr>
       <td class="py-3 px-5">
-        <div class="font-bold text-[#102a56] text-sm">${escT(t.label || t.target_value)}</div>
+        <div class="font-bold text-[#102a56] text-sm">${t.type === 'keyword' ? '🔎 ' : '🏪 '}${escT(t.label || t.target_value)}</div>
         <div class="text-[11px] text-slate-500 font-mono">${escT(t.target_value)}</div>
       </td>
+      <td class="px-5 text-xs font-bold text-slate-700">${escT(globalCountryName(t.country))}</td>
       <td class="px-5 text-xs font-bold num">${t.ads_count || 0}</td>
       <td class="px-5 text-xs text-slate-500 font-mono">${t.last_scraped_at ? escT(String(t.last_scraped_at).slice(0, 16).replace('T', ' ')) : 'لم يُفحص بعد'}</td>
       <td class="px-5 text-center whitespace-nowrap">
@@ -50,18 +79,26 @@ async function loadGlobalProducts() {
   const store = document.getElementById('global-store-filter').value;
   const sort = document.getElementById('global-sort').value;
   const minAds = document.getElementById('global-min-ads').value || 0;
+  const country = (document.getElementById('global-country-filter') || {}).value || '';
+  const keyword = (document.getElementById('global-keyword-filter') || {}).value || '';
+  const state = (document.getElementById('global-state-filter') || {}).value || '';
+  const filt = new URLSearchParams();
+  if (store) filt.set('store', store);
+  if (country) filt.set('country', country);
+  if (keyword) filt.set('keyword', keyword);
+  if (state) filt.set('state', state);
   const exportLink = document.getElementById('global-export');
-  if (exportLink) exportLink.href = '/api/global/products.csv' + (store ? '?store=' + encodeURIComponent(store) : '');
-  el.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-500 font-bold">… جاري التحميل</td></tr>';
+  if (exportLink) exportLink.href = '/api/global/products.csv' + (filt.toString() ? '?' + filt.toString() : '');
+  el.innerHTML = '<tr><td colspan="10" class="py-8 text-center text-slate-500 font-bold">… جاري التحميل</td></tr>';
   const qs = new URLSearchParams({ sort, min_ads: minAds, limit: '100' });
-  if (store) qs.set('store', store);
+  filt.forEach((v, k) => qs.set(k, v));
   const r = await fetch('/api/global/products?' + qs.toString());
   const d = await r.json();
   const products = d.products || [];
   const counter = document.getElementById('global-products-count');
   if (counter) counter.innerText = `${products.length} من ${d.total || 0} منتج · ${d.total_ads || 0} إعلان`;
   if (!products.length) {
-    el.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-500 font-bold">لا توجد منتجات بعد. افحص متجراً أو غيّر الفلتر.</td></tr>';
+    el.innerHTML = '<tr><td colspan="10" class="py-8 text-center text-slate-500 font-bold">لا توجد منتجات بعد. افحص كلمة أو متجراً، أو غيّر الفلتر.</td></tr>';
     return;
   }
   el.innerHTML = products.map(p => {
@@ -83,6 +120,7 @@ async function loadGlobalProducts() {
           </div>
         </td>
         <td class="px-3 text-[11px] font-mono text-slate-600">${escT(p.store_domain || '')}</td>
+        <td class="px-3 text-[11px] font-bold whitespace-nowrap">${stateChipHtml(p) || '<span class="text-slate-400">—</span>'}</td>
         <td class="px-3 text-center font-bold num">${g.count || 0}</td>
         <td class="px-3 text-center num text-emerald-700">${g.active || 0}</td>
         <td class="px-3 text-center num">${g.max_days || 0}</td>
@@ -118,6 +156,21 @@ async function addGlobalTarget() {
   alert('أُضيف المتجر. اضغط «فحص الآن» لسحب إعلاناته.');
 }
 
+async function addGlobalKeyword() {
+  const val = document.getElementById('global-kw-value').value.trim();
+  const country = document.getElementById('global-kw-country').value;
+  if (!val) return alert('اكتب كلمة البحث أولاً.');
+  const r = await fetch('/api/global/targets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'keyword', value: val, country }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!d.ok) return alert(d.error || 'تعذر إضافة الكلمة.');
+  document.getElementById('global-kw-value').value = '';
+  await scanGlobalTarget(d.target_id);
+  await loadGlobal();
+}
+
 async function scanGlobalTarget(id, btn) {
   if (btn) btn.disabled = true;
   try {
@@ -139,7 +192,7 @@ async function scanAllGlobal() {
 }
 
 async function delGlobalTarget(id) {
-  if (!confirm('حذف هذا المتجر من السوق الخارجي؟')) return;
+  if (!confirm('حذف هذا العنصر من السوق الخارجي؟ (الإعلانات المسحوبة تبقى)')) return;
   await fetch('/api/global/targets/' + id, { method: 'DELETE' });
   loadGlobal();
 }
