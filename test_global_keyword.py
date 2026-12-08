@@ -104,6 +104,25 @@ class GlobalKeywordApiTest(unittest.TestCase):
         t = self.c.get("/api/global/targets").get_json()["targets"][0]
         self.assertEqual((t["type"], t["country"]), ("keyword", "EG"))
 
+    def test_broad_keyword_scans_without_quotes(self):
+        exact = self.c.post("/api/global/targets", json={"kind": "keyword", "value": "بدون خرم", "country": "EG"})
+        broad = self.c.post("/api/global/targets", json={"kind": "keyword", "value": "بدون خرم",
+                                                          "country": "EG", "match": "broad"})
+        self.assertTrue(broad.get_json()["ok"], broad.get_json())
+        bid = broad.get_json()["target_id"]
+        self.assertNotEqual(exact.get_json()["target_id"], bid)
+        again = self.c.post("/api/global/targets", json={"kind": "keyword", "value": "بدون خرم",
+                                                          "country": "EG", "match": "broad"})
+        self.assertEqual(again.status_code, 400)
+        self.c.post(f"/api/global/targets/{bid}/scan")
+        job = db._query_one("SELECT * FROM jobs WHERE target_id = ?", (bid,))
+        self.assertIn("search_type=keyword_unordered", job["url"])
+        self.assertNotIn('"', unquote(job["url"]))
+        self.assertFalse(job["exact_phrase"])
+        rows = {t["id"]: t for t in self.c.get("/api/global/targets").get_json()["targets"]}
+        self.assertEqual(int(rows[bid]["exact_phrase"]), 0)
+        self.assertIn("بحث واسع", rows[bid]["label"])
+
     def test_domain_targets_still_scan_all_countries(self):
         r = self.c.post("/api/global/targets", json={"value": "flolyeb.com"})
         tid = r.get_json()["target_id"]

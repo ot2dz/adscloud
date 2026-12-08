@@ -48,7 +48,7 @@ async function loadGlobalTargets() {
     <tr>
       <td class="py-3 px-5">
         <div class="font-bold text-[#102a56] text-sm">${t.type === 'keyword' ? '🔎 ' : '🏪 '}${escT(t.label || t.target_value)}</div>
-        <div class="text-[11px] text-slate-500 font-mono">${escT(t.target_value)}</div>
+        <div class="text-[11px] text-slate-500 font-mono">${escT(t.target_value)}${t.type === 'keyword' ? (Number(t.exact_phrase ?? 1) ? ' · 🎯 مطابق' : ' · 🔍 واسع') : ''}</div>
       </td>
       <td class="px-5 text-xs font-bold text-slate-700">${escT(globalCountryName(t.country))}</td>
       <td class="px-5 text-xs font-bold num">${t.ads_count || 0}</td>
@@ -159,10 +159,11 @@ async function addGlobalTarget() {
 async function addGlobalKeyword() {
   const val = document.getElementById('global-kw-value').value.trim();
   const country = document.getElementById('global-kw-country').value;
+  const match = (document.getElementById('global-kw-match') || {}).value || 'exact';
   if (!val) return alert('اكتب كلمة البحث أولاً.');
   const r = await fetch('/api/global/targets', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: 'keyword', value: val, country }),
+    body: JSON.stringify({ kind: 'keyword', value: val, country, match }),
   });
   const d = await r.json().catch(() => ({}));
   if (!d.ok) return alert(d.error || 'تعذر إضافة الكلمة.');

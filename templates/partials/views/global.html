@@ -5,15 +5,21 @@
         <h3 class="font-bold text-[#102a56] text-sm">السوق الخارجي — ما يربح في الخارج قبل أن يصل الجزائر</h3>
         <p class="text-xs text-slate-500 mt-1">
           ابحث بكلمة في دولة (مثل «بدون ثقب» في مصر) لترى المنتجات التي تبيع هناك، أو أضف دومين متجر أجنبي.
+          اكتب الكلمة بلهجة البلد («من غير شنيور» في مصر، «sans perçage» في فرنسا)، واختر «بحث واسع» إذا رجع المطابق بنتائج قليلة.
           الفحص يدوي فقط، وإعلانات هذا القسم معزولة تماماً عن بنك الجزائر.
         </p>
       </div>
       <div class="grid md:grid-cols-12 gap-3">
         <select id="global-kw-country"
-          class="md:col-span-4 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"></select>
+          class="md:col-span-3 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"></select>
         <input id="global-kw-value" placeholder="كلمة البحث: بدون ثقب، sans perçage…"
           onkeydown="if (event.key === 'Enter') addGlobalKeyword()"
-          class="md:col-span-5 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          class="md:col-span-4 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
+        <select id="global-kw-match" title="مطابق: العبارة كما هي بالضبط. واسع: كل الكلمات بأي ترتيب، فيجد نتائج أكثر."
+          class="md:col-span-2 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          <option value="exact">🎯 مطابق</option>
+          <option value="broad">🔍 بحث واسع</option>
+        </select>
         <button onclick="addGlobalKeyword()"
           class="md:col-span-3 bg-[#174ea6] hover:bg-[#123f87] rounded-xl font-bold text-sm text-white px-4 py-2.5 transition shadow-sm">🔎 إضافة كلمة وفحصها</button>
       </div>

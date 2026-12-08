@@ -57,11 +57,13 @@ def _queue_scan(t: dict, source: str):
     if db.has_open_job(t["id"]):
         return None
     if (t.get("type") or "domain") == "keyword":
-        # Exact phrase in one country, stores only: what sells there now.
+        # One country, stores only: what sells there now. Exact phrase by
+        # default; broad finds the words in any order (other dialects' wording).
         country = (t.get("country") or "EG").upper()
-        url = keyword_url(t["target_value"], country=country, exact_phrase=True)
+        exact = t.get("exact_phrase") is None or bool(int(t.get("exact_phrase")))
+        url = keyword_url(t["target_value"], country=country, exact_phrase=exact)
         job_id = db.create_job(
-            query=t["target_value"], url=url, country=country, exact_phrase=True,
+            query=t["target_value"], url=url, country=country, exact_phrase=exact,
             stores_only=True, source=source, target_id=t["id"],
             incremental=False, market=GLOBAL_MARKET,
         )
@@ -116,12 +118,15 @@ def _add_keyword_target(cfg: dict, raw: str):
         return jsonify({"ok": False, "error": "اختر دولة من القائمة"}), 400
     if not _target_allowed(g.user):
         return jsonify({"ok": False, "error": "وصلت للحد الأقصى من المنافسين"}), 429
-    label = (cfg.get("label") or "").strip()[:120] or f"{kw} — {COUNTRIES[country]}"
+    exact = str(cfg.get("match") or "exact").lower() != "broad"
+    default_label = f"{kw} — {COUNTRIES[country]}" + ("" if exact else " (بحث واسع)")
+    label = (cfg.get("label") or "").strip()[:120] or default_label
     tid, created = db.add_user_target(
         int(g.user["id"]), "keyword", kw, label=label, country=country,
-        interval_hours=0, source="global_dashboard", market=GLOBAL_MARKET)
+        interval_hours=0, source="global_dashboard", market=GLOBAL_MARKET, exact_phrase=exact)
     if not created:
-        return jsonify({"ok": False, "error": "هذه الكلمة مضافة بالفعل لهذه الدولة"}), 400
+        mode = "المطابق" if exact else "الواسع"
+        return jsonify({"ok": False, "error": f"هذه الكلمة مضافة بالفعل لهذه الدولة بالبحث {mode}"}), 400
     return jsonify({"ok": True, "target_id": tid})
 
 

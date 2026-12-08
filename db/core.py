@@ -647,6 +647,8 @@ class Database:
             ("targets", "interval_hours", "REAL DEFAULT 12.0"),
             ("targets", "last_scraped_at", "TEXT"),
             ("targets", "market", "TEXT DEFAULT 'dz'"),
+            # Foreign keyword targets: 1 = exact phrase, 0 = broad (all words, any order).
+            ("targets", "exact_phrase", "INTEGER DEFAULT 1"),
             ("users", "api_token", "TEXT"),
         ]:
             try:
@@ -4000,7 +4002,7 @@ class Database:
     # ── targets (Pages, Domains, Keywords, Custom URLs) ───────────────────
     def add_target(self, type: str, target_value: str, label: str = "",
                    country: str = "DZ", interval_hours: float = 12.0,
-                   market: str = "dz") -> bool:
+                   market: str = "dz", exact_phrase: bool = True) -> bool:
         val = (target_value or "").strip()
         typ = (type or "keyword").strip().lower()
         if not val:
@@ -4008,10 +4010,11 @@ class Database:
         p = self._ph()
         mkt = "global" if str(market).lower() == "global" else "dz"
         if mkt == "global":
-            # The same keyword can be followed in several countries.
+            # The same keyword can be followed in several countries, exact and broad.
             dup = self._query_one(
                 f"SELECT id FROM targets WHERE type={p} AND target_value={p} AND market={p} "
-                f"AND COALESCE(country, 'ALL') = {p}", (typ, val, mkt, (country or "ALL").upper()))
+                f"AND COALESCE(country, 'ALL') = {p} AND COALESCE(exact_phrase, 1) = {p}",
+                (typ, val, mkt, (country or "ALL").upper(), 1 if exact_phrase else 0))
         else:
             dup = self._query_one(
                 f"SELECT id FROM targets WHERE type={p} AND target_value={p} "
@@ -4019,9 +4022,10 @@ class Database:
         if dup:
             return False
         self._execute(
-            f"INSERT INTO targets (type, target_value, label, country, enabled, interval_hours, created_at, market) "
-            f"VALUES ({p},{p},{p},{p},1,{p},{p},{p})",
-            (typ, val, label or val, country or "DZ", float(interval_hours or 12.0), _now(), mkt))
+            f"INSERT INTO targets (type, target_value, label, country, enabled, interval_hours, created_at, market, exact_phrase) "
+            f"VALUES ({p},{p},{p},{p},1,{p},{p},{p},{p})",
+            (typ, val, label or val, country or "DZ", float(interval_hours or 12.0), _now(), mkt,
+             1 if exact_phrase else 0))
         return True
 
     def list_targets(self, market: Optional[str] = None) -> list[dict]:
@@ -4079,7 +4083,8 @@ class Database:
         return self._query_one(f"SELECT * FROM targets WHERE id={self._ph()}", (int(target_id),))
 
     def find_target(self, type: str, target_value: str,
-                    market: Optional[str] = None, country: str = "") -> Optional[dict]:
+                    market: Optional[str] = None, country: str = "",
+                    exact_phrase: bool = True) -> Optional[dict]:
         p = self._ph()
         typ = (type or "").strip().lower()
         val = (target_value or "").strip()
@@ -4089,7 +4094,8 @@ class Database:
                 if country:
                     return self._query_one(
                         f"SELECT * FROM targets WHERE type={p} AND target_value={p} AND market={p} "
-                        f"AND COALESCE(country, 'ALL') = {p}", (typ, val, mkt, country.upper()))
+                        f"AND COALESCE(country, 'ALL') = {p} AND COALESCE(exact_phrase, 1) = {p}",
+                        (typ, val, mkt, country.upper(), 1 if exact_phrase else 0))
                 return self._query_one(
                     f"SELECT * FROM targets WHERE type={p} AND target_value={p} AND market={p}",
                     (typ, val, mkt))
@@ -4113,14 +4119,16 @@ class Database:
     @_invalidates_cache
     def add_user_target(self, user_id: int, type: str, target_value: str, label: str = "",
                         country: str = "DZ", interval_hours: float = 12.0,
-                        source: str = "dashboard", market: str = "dz") -> tuple[int, bool]:
+                        source: str = "dashboard", market: str = "dz",
+                        exact_phrase: bool = True) -> tuple[int, bool]:
         """Track a competitor for one user. Returns (target_id, newly_linked)."""
         typ = (type or "keyword").strip().lower()
         val = (target_value or "").strip()
         self.add_target(type=typ, target_value=val, label=label or val, country=country,
-                        interval_hours=interval_hours, market=market)
+                        interval_hours=interval_hours, market=market, exact_phrase=exact_phrase)
         t = self.find_target(typ, val, market=market,
-                             country=(country if str(market).lower() == "global" else ""))
+                             country=(country if str(market).lower() == "global" else ""),
+                             exact_phrase=exact_phrase)
         tid = int(t["id"])
         p = self._ph()
         existing = self._query_one(
