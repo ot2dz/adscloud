@@ -196,6 +196,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _json_list(raw) -> list:
+    try:
+        v = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return v if isinstance(v, list) else []
+
+
 def _json_or_empty(raw) -> dict:
     """ad_events.detail as a dict ({} when empty or not JSON)."""
     if isinstance(raw, dict):
@@ -695,6 +703,32 @@ class Database:
             state TEXT,
             state_since TEXT,
             state_reason TEXT
+        )
+        """)
+        # Is a foreign product already sold in Algeria? (dz_match.py) The AI
+        # names it and gives search phrases once; the Algerian bank is then
+        # searched with them and the counts refreshed every day.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS global_dz_match (
+            product_key TEXT PRIMARY KEY,
+            name TEXT,
+            terms TEXT,
+            dz_stores INTEGER,
+            dz_ads INTEGER,
+            dz_active INTEGER,
+            dz_examples TEXT,
+            tries INTEGER DEFAULT 0,
+            named_at TEXT,
+            counted_at TEXT
+        )
+        """)
+        # Telegram alerts already sent for a foreign product reaching a state.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS global_alerts (
+            product_key TEXT,
+            state TEXT,
+            sent_at TEXT,
+            PRIMARY KEY (product_key, state)
         )
         """)
         # Lifecycle state per product (lifecycle.py), filled after each summary write.
@@ -2075,7 +2109,7 @@ class Database:
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
                            price_state: str = "", found_via: str = "", pixel_network: bool = False,
                            platform: str = "", states: Optional[list[str]] = None,
-                           country: str = "") -> tuple[str, list]:
+                           country: str = "", dz_presence: str = "") -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -2096,6 +2130,11 @@ class Database:
                 where.append(f"product_key IN (SELECT product_key FROM {table} "
                              f"WHERE state IN ({', '.join([p] * len(ss))}))")
                 params.extend(ss)
+
+        if dz_presence in self._DZ_PRESENCE:
+            # Foreign products by how present they already are in Algeria.
+            where.append(f"product_key IN (SELECT product_key FROM global_dz_match "
+                         f"WHERE counted_at IS NOT NULL AND {self._DZ_PRESENCE[dz_presence]})")
 
         if country:
             # Country the ad was collected for (foreign market keyword scans).
@@ -2229,7 +2268,7 @@ class Database:
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
                 price_state: str = "", found_via: str = "", pixel_network: bool = False,
                 platform: str = "", states: Optional[list[str]] = None,
-                country: str = "") -> list[dict]:
+                country: str = "", dz_presence: str = "") -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2240,7 +2279,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states, country=country,
+            states=states, country=country, dz_presence=dz_presence,
         )
 
         order_map = {
@@ -2805,6 +2844,20 @@ class Database:
         "collected_at": "last_collected DESC",
         "biggest_page": "page_ads DESC, ads_count DESC",
         "hunter": "hunter DESC, active DESC",
+        # Foreign market: strong abroad and not yet in Algeria first.
+        "opportunity": (
+            "COALESCE((SELECT CASE s.state WHEN 'comeback' THEN 3 WHEN 'scaling' THEN 3 "
+            "WHEN 'winner' THEN 3 WHEN 'passed' THEN 2 WHEN 'testing' THEN 1 ELSE 0 END "
+            "FROM global_product_states s WHERE s.product_key = meta_ads.product_key), 0) * 3 + "
+            "COALESCE((SELECT CASE WHEN m.dz_stores = 0 THEN 2 WHEN m.dz_stores <= 2 THEN 1 ELSE 0 END "
+            "FROM global_dz_match m WHERE m.product_key = meta_ads.product_key "
+            "AND m.counted_at IS NOT NULL), 1) DESC, active DESC, ads_count DESC"),
+    }
+    # Foreign product presence in Algeria (filter values -> condition).
+    _DZ_PRESENCE = {
+        "none": "dz_stores = 0",
+        "few": "dz_stores BETWEEN 1 AND 2",
+        "many": "dz_stores >= 3",
     }
     _PAGE_STATS_JOIN = ("LEFT JOIN entity_stats es ON es.ent_kind = 'page' "
                         "AND es.ent_key = meta_ads.page_id")
@@ -3067,12 +3120,130 @@ class Database:
             for pkey, s in stats.items():
                 st = lifecycle.state(s, today)
                 rows.append((pkey, st["code"], st["since"], st["reason"]))
+            # Unchanged: no write (a write empties the read cache).
+            current = {(r["product_key"], r["state"], r["state_since"], r["state_reason"])
+                       for r in self._query("SELECT product_key, state, state_since, state_reason "
+                                            "FROM global_product_states")}
+            if current == set(rows):
+                return 0
             self._write_global_states(rows)
             return len(rows)
         except Exception as exc:  # noqa: BLE001
             self._global_states_at = None
             logger.warning("foreign product state refresh failed: %s", exc)
             return 0
+
+    # ── foreign products in Algeria (dz_match.py) ──────────────────────────
+    def dz_match_pending(self, limit: int = 15, max_tries: int = 3) -> list[dict]:
+        """Foreign products not named yet, strongest first, each with the
+        richest text of its ads."""
+        p = self._ph()
+        rows = self._query(
+            f"SELECT s.product_key FROM global_product_states s "
+            f"LEFT JOIN global_dz_match m ON m.product_key = s.product_key "
+            f"WHERE m.product_key IS NULL OR (m.named_at IS NULL AND COALESCE(m.tries, 0) < {p}) "
+            f"ORDER BY CASE s.state WHEN 'comeback' THEN 0 WHEN 'scaling' THEN 0 WHEN 'winner' THEN 0 "
+            f"WHEN 'passed' THEN 1 WHEN 'testing' THEN 2 ELSE 3 END, s.product_key LIMIT {p}",
+            (int(max_tries), int(limit)))
+        out = []
+        for r in rows:
+            ad = self._query_one(
+                f"SELECT product_key, body, page_name, store_domain, link_url, country FROM meta_ads "
+                f"WHERE product_key = {p} AND market = 'global' ORDER BY LENGTH(COALESCE(body, '')) DESC LIMIT 1",
+                (r["product_key"],))
+            if ad:
+                out.append(ad)
+        return out
+
+    def dz_match_save_terms(self, product_key: str, name: str, terms: list[str]) -> None:
+        p = self._ph()
+        self._execute(f"DELETE FROM global_dz_match WHERE product_key = {p}", (product_key,))
+        self._execute(
+            f"INSERT INTO global_dz_match (product_key, name, terms, tries, named_at) VALUES ({p},{p},{p},0,{p})",
+            (product_key, name[:120], json.dumps(terms, ensure_ascii=False), _now()))
+
+    def dz_match_failed(self, product_key: str) -> None:
+        p = self._ph()
+        row = self._query_one(f"SELECT tries FROM global_dz_match WHERE product_key = {p}", (product_key,))
+        if row:
+            self._execute(f"UPDATE global_dz_match SET tries = COALESCE(tries, 0) + 1 WHERE product_key = {p}",
+                          (product_key,))
+        else:
+            self._execute(f"INSERT INTO global_dz_match (product_key, tries) VALUES ({p}, 1)", (product_key,))
+
+    def dz_match_to_count(self, max_age_hours: float = 24, limit: int = 40) -> list[dict]:
+        """Named products never counted, or counted more than max_age_hours ago."""
+        p = self._ph()
+        old = (datetime.now(timezone.utc) - timedelta(hours=max_age_hours)).isoformat()
+        return self._query(
+            f"SELECT product_key, terms FROM global_dz_match WHERE named_at IS NOT NULL "
+            f"AND (counted_at IS NULL OR counted_at < {p}) ORDER BY counted_at IS NOT NULL, counted_at LIMIT {p}",
+            (old, int(limit)))
+
+    def dz_presence(self, terms: list[str]) -> dict:
+        """How many Algerian stores advertise any of these phrases."""
+        p = self._ph()
+        terms = [t for t in terms if t][:8]
+        if not terms:
+            return {"stores": 0, "ads": 0, "active": 0, "examples": []}
+        like = "ILIKE" if self.is_postgres else "LIKE"
+        cond = " OR ".join([f"body {like} {p}"] * len(terms))
+        params = tuple("%" + t + "%" for t in terms)
+        base = (f"FROM meta_ads WHERE (market IS NULL OR market = 'dz') AND store_domain IS NOT NULL "
+                f"AND store_domain <> '' AND ({cond})")
+        rows = self._query(
+            f"SELECT store_domain, COUNT(*) AS ads, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active "
+            f"{base} GROUP BY store_domain ORDER BY active DESC, ads DESC", params)
+        return {"stores": len(rows), "ads": sum(int(r["ads"] or 0) for r in rows),
+                "active": sum(int(r["active"] or 0) for r in rows),
+                "examples": [r["store_domain"] for r in rows[:3]]}
+
+    def dz_match_save_counts(self, product_key: str, res: dict) -> None:
+        p = self._ph()
+        self._execute(
+            f"UPDATE global_dz_match SET dz_stores = {p}, dz_ads = {p}, dz_active = {p}, dz_examples = {p}, "
+            f"counted_at = {p} WHERE product_key = {p}",
+            (int(res["stores"]), int(res["ads"]), int(res["active"]),
+             json.dumps(res["examples"], ensure_ascii=False), _now(), product_key))
+
+    def dz_match_for(self, keys: list[str]) -> dict:
+        """{product_key: {name, terms, stores, ads, active, examples}} (counted ones,
+        and named-but-not-counted ones with stores None)."""
+        if not keys:
+            return {}
+        p = self._ph()
+        out = {}
+        for r in self._query(f"SELECT * FROM global_dz_match WHERE product_key IN ({', '.join([p] * len(keys))})",
+                             tuple(keys)):
+            if not r.get("named_at"):
+                out[r["product_key"]] = {"pending": int(r.get("tries") or 0) < 3, "failed": int(r.get("tries") or 0) >= 3}
+                continue
+            out[r["product_key"]] = {
+                "name": r.get("name") or "", "terms": _json_list(r.get("terms")),
+                "stores": r.get("dz_stores") if r.get("counted_at") else None,
+                "ads": int(r.get("dz_ads") or 0), "active": int(r.get("dz_active") or 0),
+                "examples": _json_list(r.get("dz_examples")),
+                "counted_at": r.get("counted_at") or "",
+            }
+        return out
+
+    # ── foreign product alerts (Telegram) ─────────────────────────────────
+    def global_alert_candidates(self, states: tuple = ("scaling", "comeback")) -> list[dict]:
+        """Foreign products now in one of ``states`` with no alert sent yet for it."""
+        p = self._ph()
+        return self._query(
+            f"SELECT s.product_key, s.state, s.state_reason FROM global_product_states s "
+            f"LEFT JOIN global_alerts a ON a.product_key = s.product_key AND a.state = s.state "
+            f"WHERE s.state IN ({', '.join([p] * len(states))}) AND a.product_key IS NULL "
+            f"ORDER BY s.product_key", tuple(states))
+
+    def global_alert_sent(self, rows: list[tuple]) -> None:
+        p = self._ph()
+        now = _now()
+        for key, state in rows:
+            self._execute(f"DELETE FROM global_alerts WHERE product_key = {p} AND state = {p}", (key, state))
+            self._execute(f"INSERT INTO global_alerts (product_key, state, sent_at) VALUES ({p},{p},{p})",
+                          (key, state, now))
 
     @_invalidates_cache
     def _write_global_states(self, rows: list[tuple]) -> None:
@@ -3292,7 +3463,8 @@ class Database:
                   niches: Optional[list[str]] = None, market: str = "dz",
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
                   found_via: str = "", pixel_network: bool = False, platform: str = "",
-                  states: Optional[list[str]] = None, country: str = "") -> int:
+                  states: Optional[list[str]] = None, country: str = "",
+                  dz_presence: str = "") -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3302,7 +3474,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states, country=country,
+            states=states, country=country, dz_presence=dz_presence,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3312,7 +3484,7 @@ class Database:
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
                        found_via=found_via, pixel_network=pixel_network, platform=platform,
-                       states=states, country=country)
+                       states=states, country=country, dz_presence=dz_presence)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.
@@ -4211,8 +4383,12 @@ class Database:
     def winning_pages(self) -> list[str]:
         """Pages of every saved product, active or not: a stopped product's
         page must keep being checked so a relaunch is noticed."""
-        rows = self._query("SELECT DISTINCT page_id FROM winning_products "
-                           "WHERE page_id IS NOT NULL AND page_id <> '' ORDER BY page_id")
+        # Foreign products are left out: the check scans pages in Algeria and
+        # would see their ads as stopped.
+        rows = self._query("SELECT DISTINCT page_id FROM winning_products w "
+                           "WHERE page_id IS NOT NULL AND page_id <> '' AND NOT EXISTS ("
+                           "SELECT 1 FROM meta_ads m WHERE m.ad_id = w.ad_id AND m.market = 'global') "
+                           "ORDER BY page_id")
         return [str(r["page_id"]) for r in rows]
 
     def alert_competitors(self) -> list[dict]:

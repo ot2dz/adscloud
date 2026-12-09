@@ -83,10 +83,18 @@
             <option value="failed">❌ تست فاشل</option>
             <option value="ended">⏹️ متوقف</option>
           </select>
+          <select id="global-dz-filter" onchange="loadGlobalProducts()" title="هل يبيعه متجر جزائري؟ (يُفحص تلقائياً كل يوم)"
+            class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+            <option value="">🇩🇿 في الجزائر: الكل</option>
+            <option value="none">✨ غير موجود في الجزائر</option>
+            <option value="few">🟡 قليل (1–2 متجر)</option>
+            <option value="many">🔴 منتشر (3 متاجر+)</option>
+          </select>
           <select id="global-store-filter" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
             <option value="">كل المتاجر</option>
           </select>
           <select id="global-sort" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+            <option value="opportunity">✨ الفرص أولاً</option>
             <option value="most_collated">الأكثر إعلانات</option>
             <option value="longest_running">الأطول تشغيلاً</option>
             <option value="newest_launch">الأحدث إطلاقاً</option>
@@ -101,25 +109,13 @@
           <button onclick="loadGlobalProducts()" class="text-xs text-slate-600 hover:text-blue-600 font-bold">تحديث</button>
         </div>
       </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead class="text-slate-500 text-xs bg-slate-50 border-b border-slate-200">
-            <tr>
-              <th class="py-3 px-5 text-right font-bold">المنتج</th>
-              <th class="text-right px-3 font-bold">المتجر</th>
-              <th class="text-right px-3 font-bold">الحالة</th>
-              <th class="text-center px-3 font-bold">إعلانات</th>
-              <th class="text-center px-3 font-bold">نشط</th>
-              <th class="text-center px-3 font-bold">أطول مدة</th>
-              <th class="text-right px-3 font-bold">آخر إطلاق</th>
-              <th class="text-center px-3 font-bold">كرياتيف</th>
-              <th class="text-center px-3 font-bold">القوة</th>
-              <th class="text-center px-5 font-bold">إجراء</th>
-            </tr>
-          </thead>
-          <tbody id="global-products-list" class="divide-y divide-slate-100"></tbody>
-        </table>
-      </div>
+      <div id="global-state-strip" class="px-5 py-3 flex flex-wrap gap-2"></div>
+    </div>
+
+    <div id="global-products-grid" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+    <div class="flex justify-center">
+      <button id="global-more" onclick="loadGlobalProducts(true)"
+        class="hidden text-sm bg-white hover:bg-[#eef6ff] text-[#174ea6] px-6 py-2.5 rounded-xl border border-[#cfe0f5] font-bold shadow-sm transition">تحميل المزيد</button>
     </div>
     <p class="text-[11px] text-slate-500 px-1">
       ملاحظة: تجميع المنتجات يعتمد على نفس المعلن + نفس رابط المنتج. إذا كان الرابط مجرد صفحة المتجر الرئيسية فقد ينقسم منتج واحد إلى أكثر من صف.

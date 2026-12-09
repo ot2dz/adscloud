@@ -770,6 +770,23 @@ def niche_ai_loop() -> None:
             time.sleep(300)
 
 
+GLOBAL_MARKET_EVERY_SEC = float(os.environ.get("GLOBAL_MARKET_EVERY_SEC", "300") or 300)
+
+
+def global_market_loop() -> None:
+    """Foreign market upkeep: product states, "is it in Algeria?" (AI naming
+    once, daily recount) and Telegram alerts for products that start scaling."""
+    import dz_match
+    time.sleep(60)
+    while True:
+        try:
+            n = dz_match.run_once(db)
+            time.sleep(20 if n else GLOBAL_MARKET_EVERY_SEC)
+        except Exception:  # noqa: BLE001
+            logger.exception("foreign market loop failed")
+            time.sleep(GLOBAL_MARKET_EVERY_SEC)
+
+
 def hunter_backfill_once() -> None:
     """Fill hunter_score for ads saved before the column existed (one-shot)."""
     try:
@@ -904,6 +921,8 @@ def start_background_threads() -> None:
     threading.Thread(target=niches_loop, daemon=True).start()
     threading.Thread(target=niche_ai_loop, daemon=True).start()
     threading.Thread(target=hunter_backfill_once, daemon=True).start()
+    if os.environ.get("JOB_WORKERS", "on").strip().lower() not in ("0", "off", "false", "no"):
+        threading.Thread(target=global_market_loop, daemon=True).start()
     if os.environ.get("TELEGRAM_BOT", "on").strip().lower() not in ("0", "off", "false", "no"):
         threading.Thread(target=telegram_bot_supervisor, daemon=True).start()
         threading.Thread(target=follow_watch_loop, daemon=True).start()

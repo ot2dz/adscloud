@@ -130,6 +130,11 @@ def _add_keyword_target(cfg: dict, raw: str):
     return jsonify({"ok": True, "target_id": tid})
 
 
+# States shown in the quick strip above the foreign product cards.
+QUICK_STATES = ("comeback", "scaling", "winner", "passed", "testing")
+STRONG_STATES = ("comeback", "scaling", "winner")
+
+
 @bp.route("/api/global/countries", methods=["GET"])
 @login_required
 def api_global_countries():
@@ -214,6 +219,7 @@ def api_global_products():
     country = country if country in COUNTRIES or country == GLOBAL_COUNTRY else ""
     keyword = (request.args.get("keyword") or "").strip()
     states = _states_arg()
+    dz = (request.args.get("dz") or "").strip().lower()
     db.refresh_global_states()
     filters = dict(
         market=GLOBAL_MARKET, store_domain=store, search=search,
@@ -225,12 +231,27 @@ def api_global_products():
         filters["keywords"] = [keyword]
     if states:
         filters["states"] = states
+    if dz in db._DZ_PRESENCE:
+        filters["dz_presence"] = dz
     rows = db.attach_entity_stats(db.get_ad_groups(limit=limit, offset=offset, **filters))
+    dzm = db.dz_match_for([r["group"]["key"] for r in rows if r.get("group")])
+    for r in rows:
+        r["dz"] = dzm.get((r.get("group") or {}).get("key"))
     total_groups = db.count_ad_groups(**{k: v for k, v in filters.items() if k != "sort_by"})
     total_ads = db.count_ads(**{k: v for k, v in filters.items()
                                 if k not in ("sort_by", "min_product_ads")})
-    return jsonify({"products": rows, "total": total_groups, "total_ads": total_ads,
-                    "market": GLOBAL_MARKET})
+    out = {"products": rows, "total": total_groups, "total_ads": total_ads, "market": GLOBAL_MARKET}
+    if offset == 0:
+        # The quick strip: how many products in each strong state, same
+        # filters except the state itself (first page only).
+        base = {k: v for k, v in filters.items() if k not in ("sort_by", "states", "dz_presence")}
+        out["state_counts"] = {code: db.count_ad_groups(states=[code], **base)
+                               for code in QUICK_STATES}
+        out["state_counts"]["all"] = db.count_ad_groups(**base)
+        # Opportunities: strong abroad and no Algerian store sells it yet.
+        out["state_counts"]["opportunity"] = db.count_ad_groups(
+            states=list(STRONG_STATES), dz_presence="none", **base)
+    return jsonify(out)
 
 
 @bp.route("/api/global/products.csv")
@@ -248,17 +269,23 @@ def api_global_products_csv():
         extra["keywords"] = [keyword]
     if states:
         extra["states"] = states
+    dz = (request.args.get("dz") or "").strip().lower()
+    if dz in db._DZ_PRESENCE:
+        extra["dz_presence"] = dz
     rows = db.attach_entity_stats(db.get_ad_groups(
         limit=2000, offset=0, sort_by="most_collated", market=GLOBAL_MARKET,
         store_domain=store, **extra))
     buf = io.StringIO()
     cols = ["product_key", "page_name", "store_domain", "body", "link_url",
             "ads_count", "active_ads", "first_launch", "last_launch",
-            "max_days", "texts", "hunter_score", "state", "state_reason"]
+            "max_days", "texts", "hunter_score", "state", "state_reason",
+            "country", "product_name", "dz_stores", "dz_examples"]
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
+    dzm = db.dz_match_for([(r.get("group") or {}).get("key") for r in rows if r.get("group")])
     for r in rows:
         g = r.get("group") or {}
+        m = dzm.get(g.get("key")) or {}
         w.writerow({
             "product_key": g.get("key", ""),
             "page_name": r.get("page_name", ""),
@@ -274,6 +301,10 @@ def api_global_products_csv():
             "hunter_score": r.get("hunter_score", 0),
             "state": (g.get("state") or {}).get("label", ""),
             "state_reason": (g.get("state") or {}).get("reason", ""),
+            "country": r.get("country", ""),
+            "product_name": m.get("name", ""),
+            "dz_stores": "" if m.get("stores") is None else m.get("stores"),
+            "dz_examples": " ".join(m.get("examples") or []),
         })
     data = io.BytesIO(buf.getvalue().encode("utf-8-sig"))
     return send_file(data, mimetype="text/csv", as_attachment=True,

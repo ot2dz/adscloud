@@ -140,6 +140,9 @@ class GlobalKeywordApiTest(unittest.TestCase):
         self.assertEqual(d["products"][0]["group"]["state"]["code"], "scaling")
         d = self.c.get("/api/global/products?keyword=" + "بدون ثقب").get_json()
         self.assertEqual(d["total"], 2)
+        strip = self.c.get("/api/global/products?state=testing").get_json()["state_counts"]
+        self.assertEqual((strip["scaling"], strip["testing"], strip["all"]), (1, 1, 2))
+        self.assertNotIn("state_counts", self.c.get("/api/global/products?offset=60").get_json())
         csv_text = self.c.get("/api/global/products.csv?country=MA").get_data().decode("utf-8-sig")
         self.assertIn("test.ma", csv_text)
         self.assertNotIn("scale.eg", csv_text)
