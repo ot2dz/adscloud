@@ -83,6 +83,17 @@ class RestockDbTest(unittest.TestCase):
         self.assertIn(keys[0], found)
         self.assertEqual(found[keys[0]]["reused"], 1)
 
+    def test_backfill_fills_old_ads(self):
+        from db.core import Database
+        db = Database()
+        conn = db._connect()
+        conn.execute("UPDATE meta_ads SET creative_key = NULL")
+        conn.commit()
+        conn.close()
+        self.assertGreater(db.backfill_creative_keys(batch=1), 0)
+        self.assertEqual(db._query("SELECT ad_id FROM meta_ads WHERE creative_key IS NULL"), [])
+        self.assertEqual(db.backfill_creative_keys(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

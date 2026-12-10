@@ -1043,13 +1043,6 @@ class Database:
         except Exception as fv_err:  # noqa: BLE001
             logger.warning("found_via backfill notice: %s", fv_err)
 
-        try:
-            self._backfill_creative_keys(cur, conn)
-        except Exception as ck_err:  # noqa: BLE001
-            logger.warning("creative_key backfill notice: %s", ck_err)
-            if self.is_postgres:
-                conn.rollback()
-
         conn.commit()
         conn.close()
         try:
@@ -1242,28 +1235,32 @@ class Database:
         if n:
             logger.info("found_via backfilled for %s ads", n)
 
-    def _backfill_creative_keys(self, cur, conn) -> None:
-        """Ads saved before ``creative_key`` existed. Same rule as
-        lifecycle.creative_key: the last path segment of the video URL, else
-        of the image URL ('' when the ad has neither)."""
-        if self.is_postgres:
-            seg = "substring({c} from '/([^/?#]+)(?:[?#]|$)')"
-            cur.execute(
-                "UPDATE meta_ads SET creative_key = COALESCE("
-                f"'v:' || {seg.format(c='video_url')}, "
-                f"'i:' || {seg.format(c='preview_image_url')}, '') "
-                "WHERE creative_key IS NULL")
-            n = cur.rowcount or 0
-        else:
-            import lifecycle
-            rows = cur.execute("SELECT ad_id, video_url, preview_image_url FROM meta_ads "
-                               "WHERE creative_key IS NULL").fetchall()
-            cur.executemany("UPDATE meta_ads SET creative_key = ? WHERE ad_id = ?",
-                            [(lifecycle.creative_key(r[1], r[2]), r[0]) for r in rows])
-            n = len(rows)
-        conn.commit()
-        if n:
-            logger.info("creative_key backfilled for %s ads", n)
+    def backfill_creative_keys(self, batch: int = 2000) -> int:
+        """Ads saved before ``creative_key`` existed, a batch at a time (each
+        batch its own short transaction, so saves are never held up). Same
+        rule as lifecycle.creative_key. Returns the number of ads filled."""
+        import lifecycle
+        p = self._ph()
+        total = 0
+        while True:
+            rows = self._query(f"SELECT ad_id, video_url, preview_image_url FROM meta_ads "
+                               f"WHERE creative_key IS NULL LIMIT {int(batch)}")
+            if not rows:
+                break
+            vals = [(lifecycle.creative_key(r.get("video_url"), r.get("preview_image_url")),
+                     r["ad_id"]) for r in rows]
+            conn = self._connect()
+            try:
+                conn.cursor().executemany(
+                    f"UPDATE meta_ads SET creative_key = {p} WHERE ad_id = {p} "
+                    f"AND creative_key IS NULL", vals)
+                conn.commit()
+            finally:
+                conn.close()
+            total += len(rows)
+            if len(rows) < batch:
+                break
+        return total
 
     def _target_event_scope(self, target: dict) -> tuple[str, list]:
         p = self._ph()

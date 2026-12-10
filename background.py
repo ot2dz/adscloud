@@ -787,6 +787,19 @@ def global_market_loop() -> None:
             time.sleep(GLOBAL_MARKET_EVERY_SEC)
 
 
+def creative_key_backfill_once() -> None:
+    """Fill creative_key for ads saved before the column existed (one-shot),
+    then rebuild the product summary so the restock signs cover old ads."""
+    try:
+        n = db.backfill_creative_keys()
+        if n:
+            logger.info("creative_key backfilled for %s ads", n)
+            db.mark_groups_stale()
+            db.rebuild_group_summary()
+    except Exception:
+        logger.exception("creative_key backfill failed")
+
+
 def hunter_backfill_once() -> None:
     """Fill hunter_score for ads saved before the column existed (one-shot)."""
     try:
@@ -921,6 +934,7 @@ def start_background_threads() -> None:
     threading.Thread(target=niches_loop, daemon=True).start()
     threading.Thread(target=niche_ai_loop, daemon=True).start()
     threading.Thread(target=hunter_backfill_once, daemon=True).start()
+    threading.Thread(target=creative_key_backfill_once, daemon=True).start()
     if os.environ.get("JOB_WORKERS", "on").strip().lower() not in ("0", "off", "false", "no"):
         threading.Thread(target=global_market_loop, daemon=True).start()
     if os.environ.get("TELEGRAM_BOT", "on").strip().lower() not in ("0", "off", "false", "no"):
