@@ -68,7 +68,7 @@ def api_ads():
     platform = (request.args.get("platform") or "").strip()[:60]
     import lifecycle
     states = [x for x in (request.args.get("state") or "").split(",")
-              if x.strip() in lifecycle.ORDER and x.strip() != "unknown"]
+              if (x.strip() in lifecycle.ORDER and x.strip() != "unknown") or x.strip() == "restock"]
 
     filters = dict(
         search=search, stores_only=stores_only, query=query,

@@ -888,7 +888,12 @@ function stateChipHtml(raw) {
   const st = (raw.group || {}).state || {};
   if (!st.code) return '';
   const tone = STATE_CHIP_TONE[st.code] || 'bg-slate-100 text-slate-600';
-  return `<span class="px-2.5 py-1 rounded-lg ${tone}" title="${escT(st.reason || st.label)}">${escT(st.badge)} ${escT(st.label)}</span>`;
+  const rs = (raw.group || {}).restock;
+  // Tested, stopped, imported, relaunched the same ads: the test won.
+  const restock = rs && rs.at
+    ? ` <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800" title="${escT(rs.reason || rs.label)}">${escT(rs.badge)} ${escT(rs.label)}</span>`
+    : '';
+  return `<span class="px-2.5 py-1 rounded-lg ${tone}" title="${escT(st.reason || st.label)}">${escT(st.badge)} ${escT(st.label)}</span>${restock}`;
 }
 
 // Quick filters in the card menu: this page, this store, or both together.

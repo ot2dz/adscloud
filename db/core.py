@@ -649,6 +649,8 @@ class Database:
             # Where the ad was first found (ad_source.py) and by which job.
             ("meta_ads", "found_via", "TEXT"),
             ("meta_ads", "found_job_id", "INTEGER"),
+            # Same video/image file = same creative (lifecycle.creative_key).
+            ("meta_ads", "creative_key", "TEXT"),
             ("keywords", "type", "TEXT DEFAULT 'keyword'"),
             ("keywords", "label", "TEXT DEFAULT ''"),
             ("targets", "country", "TEXT DEFAULT 'DZ'"),
@@ -1041,6 +1043,13 @@ class Database:
         except Exception as fv_err:  # noqa: BLE001
             logger.warning("found_via backfill notice: %s", fv_err)
 
+        try:
+            self._backfill_creative_keys(cur, conn)
+        except Exception as ck_err:  # noqa: BLE001
+            logger.warning("creative_key backfill notice: %s", ck_err)
+            if self.is_postgres:
+                conn.rollback()
+
         conn.commit()
         conn.close()
         try:
@@ -1232,6 +1241,29 @@ class Database:
         conn.commit()
         if n:
             logger.info("found_via backfilled for %s ads", n)
+
+    def _backfill_creative_keys(self, cur, conn) -> None:
+        """Ads saved before ``creative_key`` existed. Same rule as
+        lifecycle.creative_key: the last path segment of the video URL, else
+        of the image URL ('' when the ad has neither)."""
+        if self.is_postgres:
+            seg = "substring({c} from '/([^/?#]+)(?:[?#]|$)')"
+            cur.execute(
+                "UPDATE meta_ads SET creative_key = COALESCE("
+                f"'v:' || {seg.format(c='video_url')}, "
+                f"'i:' || {seg.format(c='preview_image_url')}, '') "
+                "WHERE creative_key IS NULL")
+            n = cur.rowcount or 0
+        else:
+            import lifecycle
+            rows = cur.execute("SELECT ad_id, video_url, preview_image_url FROM meta_ads "
+                               "WHERE creative_key IS NULL").fetchall()
+            cur.executemany("UPDATE meta_ads SET creative_key = ? WHERE ad_id = ?",
+                            [(lifecycle.creative_key(r[1], r[2]), r[0]) for r in rows])
+            n = len(rows)
+        conn.commit()
+        if n:
+            logger.info("creative_key backfilled for %s ads", n)
 
     def _target_event_scope(self, target: dict) -> tuple[str, list]:
         p = self._ph()
@@ -1766,7 +1798,8 @@ class Database:
                 "publisher_platforms", "query", "country", "collected_at", "first_seen",
                 "last_seen_active", "days_active", "target_id", "preview_image_url",
                 "video_url", "video_sd_url", "product_key", "collation_id", "market",
-                "found_via", "found_job_id")
+                "found_via", "found_job_id", "creative_key")
+        import lifecycle
         import ad_source
         if not ad_source.valid(found_via):
             found_via = ad_source.EXTENSION if ad_source.for_extension_tag(query) else ad_source.UNKNOWN
@@ -1798,6 +1831,7 @@ class Database:
             market,
             found_via,
             int(found_job_id) if found_job_id else None,
+            lifecycle.creative_key(_web_url(ad.get("video_url")), preview_img),
         )
         placeholders = ", ".join([p] * len(cols))
         col_list = ", ".join(cols)
@@ -2124,6 +2158,11 @@ class Database:
         if states:
             # Product lifecycle state (lifecycle.py), kept in the product summary.
             ss = [str(x).strip() for x in states if str(x).strip()]
+            if "restock" in ss:
+                # Not a state but a sign: tested, stopped, imported, relaunched.
+                ss = [x for x in ss if x != "restock"]
+                where.append("product_key IN (SELECT product_key FROM product_groups "
+                             "WHERE restock_at IS NOT NULL AND restock_at <> '')")
             if ss:
                 table = ("global_product_states" if str(market or "").lower() == "global"
                          else "product_groups")
@@ -3008,6 +3047,8 @@ class Database:
         ("new_7d", "INTEGER"), ("new_30d", "INTEGER"), ("stopped_7d", "INTEGER"),
         ("last_stop", "TEXT"), ("comeback_at", "TEXT"), ("comeback_days", "INTEGER"),
         ("state", "TEXT"), ("state_since", "TEXT"), ("state_reason", "TEXT"),
+        # lifecycle.restock: tested, stopped, imported, relaunched the same ads.
+        ("restock_at", "TEXT"), ("restock_reason", "TEXT"),
     )
 
     def product_lifecycle_stats(self, keys: Optional[list[str]] = None,
@@ -3064,6 +3105,38 @@ class Database:
                 _apply_comeback(row, e)
         return out
 
+    def product_restocks(self, keys: Optional[list[str]] = None,
+                         today: Optional[date] = None) -> dict[str, dict]:
+        """lifecycle.restock per product (only products that have one).
+        ``keys=None`` reads every product with ads launched on 2+ days."""
+        import lifecycle
+        today = today or algeria_today()
+        p = self._ph()
+        base, base_params = self._build_ads_filter(stores_only=True)
+        select = ("SELECT product_key, start_date, days_active, is_active, stopped_at, "
+                  f"creative_key FROM meta_ads {base} ")
+        rows: list[dict] = []
+        if keys is None:
+            rows = self._query(
+                select + "AND product_key IN (SELECT product_key FROM product_groups "
+                         "WHERE ads_count >= 2 AND last_launch > first_launch)",
+                tuple(base_params))
+        else:
+            for i in range(0, len(keys), 400):
+                chunk = keys[i:i + 400]
+                rows += self._query(select + f"AND product_key IN ({', '.join([p] * len(chunk))})",
+                                    (*base_params, *chunk))
+        by_key: dict[str, list] = {}
+        for r in rows:
+            by_key.setdefault(str(r.get("product_key") or ""), []).append(r)
+        out: dict[str, dict] = {}
+        for pkey, ads in by_key.items():
+            if pkey and len(ads) >= 2:
+                found = lifecycle.restock(ads, today)
+                if found:
+                    out[pkey] = found
+        return out
+
     def _refresh_states(self, keys: Optional[list[str]]) -> None:
         """Write lifecycle state into product_groups for these products (all
         when ``keys`` is None). A failure only leaves the state empty."""
@@ -3071,14 +3144,17 @@ class Database:
             import lifecycle
             today = algeria_today()
             stats = self.product_lifecycle_stats(keys, today)
+            restocks = self.product_restocks(keys, today)
             cols = [c for c, _ in self._STATE_DDL]
             rows = []
             for pkey, s in stats.items():
                 st = lifecycle.state(s, today)
+                rs = restocks.get(pkey) or {}
                 rows.append((int(s.get("new_7d") or 0), int(s.get("new_30d") or 0),
                              int(s.get("stopped_7d") or 0), s.get("last_stop") or "",
                              s.get("comeback_at") or "", int(s.get("comeback_days") or 0),
-                             st["code"], st["since"], st["reason"], pkey))
+                             st["code"], st["since"], st["reason"],
+                             rs.get("at") or "", rs.get("reason") or "", pkey))
             if not rows:
                 return
             conn = self._connect()
@@ -3086,7 +3162,8 @@ class Database:
                 cur = conn.cursor()
                 if self.is_postgres:
                     from psycopg2.extras import execute_values
-                    casts = ["int", "int", "int", "text", "text", "int", "text", "text", "text"]
+                    casts = ["int", "int", "int", "text", "text", "int", "text", "text", "text",
+                             "text", "text"]
                     sets = ", ".join(f"{c} = v.{c}::{t}" for c, t in zip(cols, casts))
                     execute_values(
                         cur, f"UPDATE product_groups AS pg SET {sets} FROM (VALUES %s) "
@@ -3396,7 +3473,8 @@ class Database:
             p = self._ph()
             try:
                 for r in self._query(
-                        f"SELECT product_key, state, state_since, state_reason FROM "
+                        f"SELECT product_key, state, state_since, state_reason"
+                        f"{'' if market.lower() == 'global' else ', restock_at, restock_reason'} FROM "
                         f"{'global_product_states' if market.lower() == 'global' else 'product_groups'} "
                         f"WHERE product_key IN ({', '.join([p] * len(keys))})", tuple(keys)):
                     states[str(r["product_key"])] = r
@@ -3413,6 +3491,11 @@ class Database:
                 "since": str(r.get("state_since") or ""),
                 "reason": str(r.get("state_reason") or ""),
             }
+            if r.get("restock_at"):
+                ad["group"]["restock"] = {"at": str(r.get("restock_at")),
+                                          "badge": lifecycle.RESTOCK_BADGE,
+                                          "label": lifecycle.RESTOCK_LABEL,
+                                          "reason": str(r.get("restock_reason") or "")}
 
     def count_ad_groups(self, **filters) -> int:
         if self._summary_ready(filters):

@@ -181,3 +181,93 @@ def state(stats: dict, today: date) -> dict:
         return _result("ended", stats.get("last_stop"), f"{stop}، أطول إعلان {max_days} يوم")
 
     return _result("unknown", "", "")
+
+
+# ── Restock signal ────────────────────────────────────────────────────────
+# How importers work (confirmed by an Algerian seller): test a product for
+# 2-5 days, stop it as soon as it sells (no stock to keep selling), order
+# from China, wait for the goods (~10 days, up to a month at year end), then
+# relaunch THE SAME ads. Same creative after a stock-sized gap = the test won.
+RESTOCK_TEST_MIN = 2      # a 1-day ad is a rejection, not a test
+RESTOCK_TEST_MAX = 7      # the test wave's longest ad ran at most this long
+RESTOCK_GAP_MIN = 7       # shorter pauses are budget noise
+RESTOCK_GAP_MAX = 45      # longer ones are a new decision, not a restock
+RESTOCK_BADGE = "📦"
+RESTOCK_LABEL = "نجح التست واستورد"
+
+
+def creative_key(video_url: str = "", image_url: str = "") -> str:
+    """Same video / image file = same creative, whatever ad carries it.
+
+    Facebook serves a creative from a CDN path whose last segment names the
+    file; it stays the same when the advertiser reuses the creative in a new
+    ad (the query string changes). Keep in sync with the SQL backfill in
+    db/core.py (_backfill_creative_keys)."""
+    from urllib.parse import urlsplit
+    for prefix, url in (("v:", video_url), ("i:", image_url)):
+        url = str(url or "").strip()
+        if not url:
+            continue
+        try:
+            name = urlsplit(url).path.rsplit("/", 1)[-1]
+        except ValueError:
+            name = ""
+        if name:
+            return prefix + name
+    return ""
+
+
+def _ad_end(ad: dict, today: date) -> Optional[date]:
+    start = _to_date(ad.get("start_date"))
+    if _int(ad, "is_active"):
+        return today
+    stop = _to_date(ad.get("stopped_at"))
+    if stop is not None:
+        return stop
+    if start is None:
+        return None
+    return start + timedelta(days=max(1, _int(ad, "days_active")) - 1)
+
+
+def restock(ads: list[dict], today: date) -> dict:
+    """The latest "tested, stopped, imported, relaunched the same ads" event
+    of one product, or {} when there is none.
+
+    ``ads``: start_date, days_active, is_active, stopped_at, creative_key.
+    Returns {at, gap_days, test_days, reused, reason}."""
+    rows = []
+    for ad in ads or []:
+        start = _to_date(ad.get("start_date"))
+        end = _ad_end(ad, today)
+        if start is None or end is None:
+            continue
+        rows.append((start, max(end, start), ad))
+    rows.sort(key=lambda r: r[0])
+    # Waves: ads that overlap or follow each other closely.
+    waves: list[dict] = []
+    for start, end, ad in rows:
+        w = waves[-1] if waves else None
+        if w is None or (start - w["end"]).days >= RESTOCK_GAP_MIN:
+            w = {"start": start, "end": end, "ads": []}
+            waves.append(w)
+        w["end"] = max(w["end"], end)
+        w["ads"].append(ad)
+    found: dict = {}
+    for prev, nxt in zip(waves, waves[1:]):
+        test_days = max(_int(a, "days_active") for a in prev["ads"])
+        gap = (nxt["start"] - prev["end"]).days
+        if not (RESTOCK_TEST_MIN <= test_days <= RESTOCK_TEST_MAX
+                and RESTOCK_GAP_MIN <= gap <= RESTOCK_GAP_MAX):
+            continue
+        before = {str(a.get("creative_key") or "") for a in prev["ads"]} - {""}
+        reused = len({str(a.get("creative_key") or "") for a in nxt["ads"]} & before)
+        if not reused:
+            continue
+        found = {
+            "at": nxt["start"].isoformat(), "gap_days": gap, "test_days": test_days,
+            "reused": reused,
+            "reason": (f"تست {test_days} أيام، توقف {gap} يوم (مدة الاستيراد)، ثم أعاد "
+                       f"{'نفس الإعلان' if reused == 1 else f'نفس {reused} إعلانات'} في "
+                       f"{nxt['start'].isoformat()}"),
+        }
+    return found

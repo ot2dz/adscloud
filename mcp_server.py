@@ -81,7 +81,7 @@ def _sort(s: Any) -> str:
 
 
 _STATES = ("comeback", "scaling", "fading", "winner", "paused",
-           "stale", "testing", "passed", "steady", "failed", "ended")
+           "stale", "testing", "passed", "steady", "failed", "ended", "restock")
 
 
 def _compact(ad: dict) -> dict:
@@ -108,7 +108,8 @@ def _compact(ad: dict) -> dict:
              "active": ad["group"].get("active"),
              "state": (ad["group"].get("state") or {}).get("code") or None,
              "state_label": (ad["group"].get("state") or {}).get("label") or None,
-             "state_reason": (ad["group"].get("state") or {}).get("reason") or None}
+             "state_reason": (ad["group"].get("state") or {}).get("reason") or None,
+             "restock": (ad["group"].get("restock") or {}).get("reason") or None}
             if ad.get("group") else None
         ),
         "body": body[:400] + ("…" if len(body) > 400 else ""),
@@ -160,8 +161,12 @@ def search_ads(
             with fresh creatives), paused (stopped after a long run), testing (under 5
             days), passed (still running after 5-14 days: survived the test),
             steady (running without new ads), fading, stale, failed, ended.
+            group.restock (when set): the importer's proof of a won test, the
+            product was tested 2-7 days, stopped 7-45 days (import time) and
+            the SAME creatives were relaunched.
         state: only products in these states, comma-separated
-            (e.g. "comeback,scaling,winner" for the strongest).
+            (e.g. "comeback,scaling,winner" for the strongest; "restock" for
+            products relaunched with the same ads after an import pause).
         limit: 1..100.
     """
     limit = _limit(limit)
