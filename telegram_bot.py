@@ -862,11 +862,23 @@ def _saved_offset() -> int:
         return 0
 
 
+# During a deploy the old container keeps polling until the new one is
+# healthy (about a minute): Telegram answers 409 to one of them meanwhile.
+# Only a conflict that lasts longer than this is a real problem.
+CONFLICT_GRACE_S = float(os.environ.get("TELEGRAM_CONFLICT_GRACE_S", "180") or 180)
+
+
+def conflict_is_real(first_at: float, now: float, grace_s: float = CONFLICT_GRACE_S) -> bool:
+    """True when 409 answers have not stopped for ``grace_s`` seconds."""
+    return bool(first_at) and now - first_at >= grace_s
+
+
 def telegram_bot_loop() -> None:
     """Long-poll Telegram and queue scrapes from the owner's share messages."""
     offset = _saved_offset()
     webhook_cleared = False
     announced = False
+    conflict_since = 0.0
     while True:
         try:
             settings = db.get_settings()
@@ -888,6 +900,7 @@ def telegram_bot_loop() -> None:
                 announced = True
             data = _api(token, "getUpdates", {"offset": offset, "timeout": 25}, timeout=35)
             _poll_heartbeat()
+            conflict_since = 0.0
             updates = data.get("result") or []
             for update in updates:
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
@@ -903,10 +916,17 @@ def telegram_bot_loop() -> None:
             if exc.code == 409:
                 # A webhook or a second poller owns the updates: retry clearing.
                 webhook_cleared = False
-                logger.warning("telegram bot: 409 conflict (webhook or another poller)")
-                _emit_log("⚠️ بوت تلجرام: تعارض 409 — يوجد Webhook مضبوط أو نسخة ثانية "
-                          "من البوت تستقبل الرسائل. احذف الـ Webhook/النسخة المكررة.",
-                          key="tg409", every_s=600)
+                now = time.time()
+                conflict_since = conflict_since or now
+                if conflict_is_real(conflict_since, now):
+                    logger.warning("telegram bot: 409 conflict for %ss (webhook or another poller)",
+                                   int(now - conflict_since))
+                    _emit_log("⚠️ بوت تلجرام: تعارض 409 مستمر منذ أكثر من 3 دقائق — يوجد Webhook "
+                              "مضبوط أو نسخة ثانية من البوت تستقبل الرسائل بنفس التوكن.",
+                              key="tg409", every_s=600)
+                else:
+                    # Normal while a deploy swaps containers: stay quiet.
+                    logger.info("telegram bot: 409 while another instance still polls (deploy overlap?)")
             else:
                 logger.warning("telegram bot HTTP %s: %s", exc.code, exc)
             time.sleep(15)
