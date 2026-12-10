@@ -38,6 +38,15 @@ bp = Blueprint("ads", __name__)
 bp = Blueprint("ads", __name__)
 
 
+def _profile_args():
+    """Smart search filters on what the product is (product_profile.py)."""
+    def lst(name):
+        return [x.strip() for x in (request.args.get(name) or "").split(",") if x.strip()][:12]
+    prof = {"ptypes": lst("ptype"), "behaviors": lst("behavior"), "seasons": lst("season"),
+            "exclude_niches": lst("exclude_niche")}
+    return prof if any(prof.values()) else None
+
+
 @bp.route("/api/ads")
 @login_required
 def api_ads():
@@ -79,7 +88,7 @@ def api_ads():
         min_product_ads=min_product_ads, keywords=keywords, niches=niches,
         price_min=price_min, price_max=price_max, price_state=price_state,
         found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
-        platform=platform, states=states,
+        platform=platform, states=states, profile=_profile_args(),
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":

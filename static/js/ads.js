@@ -192,17 +192,18 @@ async function loadAds(opts = {}) {
   updateFiltersCount();
 
   let url = `/api/ads?search=${encodeURIComponent(q)}&preset=${currentPreset}&start_date_min=${encodeURIComponent(dmin)}&start_date_max=${encodeURIComponent(dmax)}&min_days_active=${mdays}&sort_by=${sort}`;
-  url += priceFilterParams();
+  const smart = (typeof smartParams === 'function') ? smartParams() : null;
+  url += smart !== null ? smart : priceFilterParams();
   const fv = (document.getElementById('found-via') || {}).value || '';
   if (fv) url += `&found_via=${encodeURIComponent(fv)}`;
   const pf = (document.getElementById('platform-filter') || {}).value || '';
   if (pf) url += `&platform=${encodeURIComponent(pf)}`;
   const sf = (document.getElementById('state-filter') || {}).value || '';
-  if (sf) url += `&state=${encodeURIComponent(sf)}`;
+  if (sf && smart === null) url += `&state=${encodeURIComponent(sf)}`;
   if (pixelNetworkOnly) url += '&pixel_network=1';
   if (minProductAds > 1) url += `&min_product_ads=${minProductAds}`;
   if (currentKeywords.length) url += `&keywords=${encodeURIComponent(currentKeywords.join(','))}`;
-  if (currentNiches.length) url += `&niche=${encodeURIComponent(currentNiches.join(','))}`;
+  if (currentNiches.length && smart === null) url += `&niche=${encodeURIComponent(currentNiches.join(','))}`;
 
   if (currentTargetFilter) {
     if (currentTargetFilter.id) url += `&target_id=${currentTargetFilter.id}`;
@@ -845,6 +846,7 @@ function adCardHtml(raw, opts = {}) {
           ${countChip}
           ${opts.plain ? '' : stateChipHtml(raw)}
         </div>
+        ${(opts.plain || typeof profileLineHtml !== 'function') ? '' : profileLineHtml(raw)}
 
         ${a.body ? `<p class="text-[12.5px] text-slate-600 leading-relaxed line-clamp-2">${escT((raw.body || '').slice(0, 220))}</p>` : ''}
         ${meta ? `<div class="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">${meta}</div>` : ''}

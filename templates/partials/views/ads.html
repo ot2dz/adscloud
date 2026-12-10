@@ -1,6 +1,21 @@
   <!-- VIEW: ADS (SPY ENGINE) -->
   <section id="view-ads" class="hidden space-y-4">
 
+    <!-- Smart search: describe the product, the AI sets the filters -->
+    <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-sm">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="text-sm font-black text-indigo-900 shrink-0">🎯 صف المنتج الذي تريده</span>
+        <input id="smart-q" onkeydown="if(event.key==='Enter'){runSmartSearch()}"
+          placeholder="مثلاً: منتج يحل مشكل في الدار، ماشي لبسة، يبيع طول العام، سومتو فوق 3000، ومثبت أنه رابح"
+          class="flex-1 min-w-[15rem] bg-white border border-indigo-200 rounded-xl px-3.5 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <button id="smart-btn" type="button" onclick="runSmartSearch()"
+          class="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold px-4 py-2 rounded-xl shrink-0">🎯 ابحث</button>
+      </div>
+      <div id="smart-chips" class="flex items-center gap-1.5 flex-wrap"></div>
+      <div id="smart-msg" class="text-xs text-indigo-900"></div>
+      <div id="smart-examples" class="flex items-center gap-1.5 flex-wrap"></div>
+    </div>
+
     {% include "partials/scrape_bar.html" %}
 
     <!-- Target Filter Banner -->

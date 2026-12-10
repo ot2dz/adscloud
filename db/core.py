@@ -896,6 +896,21 @@ class Database:
         )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_product_prices_price ON product_prices (price)")
+        # What a product is (product_profile.py): type, behavior, season. AI-made once.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS product_profiles (
+            product_key TEXT PRIMARY KEY,
+            ptype TEXT,
+            problem TEXT,
+            behavior TEXT,
+            season TEXT,
+            ad_price INTEGER,
+            model TEXT,
+            tries INTEGER DEFAULT 0,
+            profiled_at TEXT
+        )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_product_profiles_type ON product_profiles (ptype, behavior)")
         # Store pixels: tracking IDs (Facebook / TikTok pixel, Google tags) read
         # from each store's product page. Stores sharing one are one network.
         cur.execute("""
@@ -2140,7 +2155,8 @@ class Database:
                            market: str = "dz", price_min: int = 0, price_max: int = 0,
                            price_state: str = "", found_via: str = "", pixel_network: bool = False,
                            platform: str = "", states: Optional[list[str]] = None,
-                           country: str = "", dz_presence: str = "") -> tuple[str, list]:
+                           country: str = "", dz_presence: str = "",
+                           profile: Optional[dict] = None) -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
@@ -2166,6 +2182,25 @@ class Database:
                 where.append(f"product_key IN (SELECT product_key FROM {table} "
                              f"WHERE state IN ({', '.join([p] * len(ss))}))")
                 params.extend(ss)
+
+        if profile:
+            # Smart search: what the product is (product_profile.py).
+            conds, args = [], []
+            for col, key in (("ptype", "ptypes"), ("behavior", "behaviors"), ("season", "seasons")):
+                vals = [str(v) for v in (profile.get(key) or []) if str(v)]
+                if vals:
+                    conds.append(f"{col} IN ({', '.join([p] * len(vals))})")
+                    args.extend(vals)
+            if conds:
+                where.append("product_key IN (SELECT product_key FROM product_profiles WHERE "
+                             + " AND ".join(conds) + ")")
+                params.extend(args)
+            ex = [str(v) for v in (profile.get("exclude_niches") or []) if str(v)]
+            if ex:
+                where.append(
+                    f"ad_id NOT IN (SELECT an.ad_id FROM ad_niches an JOIN niches n ON n.id = an.niche_id "
+                    f"WHERE n.slug IN ({', '.join([p] * len(ex))}) AND an.confidence >= 40)")
+                params.extend(ex)
 
         if dz_presence in self._DZ_PRESENCE:
             # Foreign products by how present they already are in Algeria.
@@ -2304,7 +2339,8 @@ class Database:
                 market: str = "dz", price_min: int = 0, price_max: int = 0,
                 price_state: str = "", found_via: str = "", pixel_network: bool = False,
                 platform: str = "", states: Optional[list[str]] = None,
-                country: str = "", dz_presence: str = "") -> list[dict]:
+                country: str = "", dz_presence: str = "",
+                profile: Optional[dict] = None) -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2315,7 +2351,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states, country=country, dz_presence=dz_presence,
+            states=states, country=country, dz_presence=dz_presence, profile=profile,
         )
 
         order_map = {
@@ -2590,6 +2626,53 @@ class Database:
             "AND COALESCE(product_key, '') <> '' AND COALESCE(body, '') <> '' "
             f"GROUP BY product_key ORDER BY MAX(collected_at) DESC LIMIT {int(limit)}")
         return [r["product_key"] for r in rows]
+
+    def profile_pending(self, limit: int = 15) -> list[str]:
+        """Products without a profile, strongest first: restock, strong
+        states, then the rest by activity and strength."""
+        import product_profile
+        rows = self._query(
+            "SELECT pg.product_key FROM product_groups pg "
+            "LEFT JOIN product_profiles pp ON pp.product_key = pg.product_key "
+            f"WHERE (pp.product_key IS NULL OR (pp.ptype IS NULL AND pp.tries < {product_profile.MAX_TRIES})) "
+            "ORDER BY CASE WHEN COALESCE(pg.restock_at, '') <> '' THEN 0 "
+            "WHEN pg.state IN ('comeback', 'scaling', 'winner') THEN 1 "
+            "WHEN pg.state IN ('passed', 'paused', 'steady') THEN 2 ELSE 3 END, "
+            f"pg.active DESC, pg.hunter DESC LIMIT {int(limit)}")
+        return [r["product_key"] for r in rows]
+
+    def save_profile(self, product_key: str, prof: Optional[dict], model: str = "") -> None:
+        """Store a profile; ``None`` counts a failed try (given up after
+        MAX_TRIES). A price read from the ad fills product_prices when empty."""
+        p = self._ph()
+        now = _now()
+        if prof:
+            self._execute(
+                f"INSERT INTO product_profiles (product_key, ptype, problem, behavior, season, ad_price, "
+                f"model, tries, profiled_at) VALUES ({p},{p},{p},{p},{p},{p},{p},0,{p}) "
+                f"ON CONFLICT (product_key) DO UPDATE SET ptype = excluded.ptype, problem = excluded.problem, "
+                f"behavior = excluded.behavior, season = excluded.season, ad_price = excluded.ad_price, "
+                f"model = excluded.model, profiled_at = excluded.profiled_at",
+                (product_key, prof["ptype"], prof.get("problem") or "", prof["behavior"],
+                 prof.get("season") or "", int(prof.get("price") or 0) or None, model, now))
+            if prof.get("price"):
+                self._execute(
+                    f"INSERT INTO product_prices (product_key, host, price, source, how, status, checked_at) "
+                    f"VALUES ({p}, '', {p}, 'ad_text', 'ai', 'ok', {p}) ON CONFLICT (product_key) DO NOTHING",
+                    (product_key, int(prof["price"]), now))
+        else:
+            self._execute(
+                f"INSERT INTO product_profiles (product_key, tries, profiled_at) VALUES ({p}, 1, {p}) "
+                f"ON CONFLICT (product_key) DO UPDATE SET tries = product_profiles.tries + 1, "
+                f"profiled_at = excluded.profiled_at",
+                (product_key, now))
+
+    def profile_stats(self) -> dict:
+        row = self._query_one(
+            "SELECT (SELECT COUNT(*) FROM product_groups) AS products, "
+            "(SELECT COUNT(*) FROM product_profiles WHERE ptype IS NOT NULL) AS profiled, "
+            "(SELECT COUNT(*) FROM product_profiles WHERE ptype = 'problem') AS problem")
+        return dict(row or {})
 
     def niche_ai_sample(self, product_key: str) -> Optional[dict]:
         """The product's richest ad text, for the classifier."""
@@ -3477,6 +3560,16 @@ class Database:
                     states[str(r["product_key"])] = r
             except Exception as exc:  # noqa: BLE001
                 logger.warning("product state read failed: %s", exc)
+        profiles: dict = {}
+        if keys and market.lower() != "global":
+            try:
+                for r in self._query(
+                        f"SELECT product_key, ptype, problem, behavior, season FROM product_profiles "
+                        f"WHERE ptype IS NOT NULL AND product_key IN ({', '.join([p] * len(keys))})",
+                        tuple(keys)):
+                    profiles[str(r["product_key"])] = r
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("product profile read failed: %s", exc)
         for ad in items:
             r = states.get(str((ad.get("group") or {}).get("key") or "")) or {}
             code = str(r.get("state") or "")
@@ -3488,6 +3581,16 @@ class Database:
                 "since": str(r.get("state_since") or ""),
                 "reason": str(r.get("state_reason") or ""),
             }
+            pr = profiles.get(str((ad.get("group") or {}).get("key") or ""))
+            if pr:
+                import product_profile as _pp
+                ad["group"]["profile"] = {
+                    "type": pr["ptype"], "type_label": _pp.TYPES.get(pr["ptype"], ""),
+                    "problem": pr.get("problem") or "",
+                    "behavior": pr.get("behavior") or "",
+                    "behavior_label": _pp.BEHAVIORS.get(pr.get("behavior") or "", ""),
+                    "season_label": _pp.SEASONS.get(pr.get("season") or "", ""),
+                }
             if r.get("restock_at"):
                 ad["group"]["restock"] = {"at": str(r.get("restock_at")),
                                           "badge": lifecycle.RESTOCK_BADGE,
@@ -3544,7 +3647,7 @@ class Database:
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
                   found_via: str = "", pixel_network: bool = False, platform: str = "",
                   states: Optional[list[str]] = None, country: str = "",
-                  dz_presence: str = "") -> int:
+                  dz_presence: str = "", profile: Optional[dict] = None) -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3554,7 +3657,7 @@ class Database:
             keywords=keywords, niches=niches, market=market,
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
-            states=states, country=country, dz_presence=dz_presence,
+            states=states, country=country, dz_presence=dz_presence, profile=profile,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3564,7 +3667,7 @@ class Database:
                        keywords=keywords, niches=niches, market=market,
                        price_min=price_min, price_max=price_max, price_state=price_state,
                        found_via=found_via, pixel_network=pixel_network, platform=platform,
-                       states=states, country=country, dz_presence=dz_presence)
+                       states=states, country=country, dz_presence=dz_presence, profile=profile)
         if self._summary_ready(filters):
             # Default view: the summary already counts every grouped ad; only
             # ads without a product key (none normally) are counted live.

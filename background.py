@@ -787,6 +787,24 @@ def global_market_loop() -> None:
             time.sleep(GLOBAL_MARKET_EVERY_SEC)
 
 
+def product_profile_loop() -> None:
+    """Tag what each product is (type, behavior, season, ad price) for the
+    smart search, strongest products first. Busy: a batch every 15 s."""
+    import ai_client
+    import product_profile
+    time.sleep(90)
+    while True:
+        try:
+            n = product_profile.run_once(db)
+            time.sleep(15 if n else 600)
+        except ai_client.AIError as exc:
+            logger.warning("product profiles: %s", str(exc)[:200])
+            time.sleep(300)
+        except Exception:  # noqa: BLE001
+            logger.exception("product profile loop failed")
+            time.sleep(600)
+
+
 def creative_key_backfill_once() -> None:
     """Fill creative_key for ads saved before the column existed (one-shot),
     then rebuild the product summary so the restock signs cover old ads."""
@@ -937,6 +955,7 @@ def start_background_threads() -> None:
     threading.Thread(target=creative_key_backfill_once, daemon=True).start()
     if os.environ.get("JOB_WORKERS", "on").strip().lower() not in ("0", "off", "false", "no"):
         threading.Thread(target=global_market_loop, daemon=True).start()
+        threading.Thread(target=product_profile_loop, daemon=True).start()
     if os.environ.get("TELEGRAM_BOT", "on").strip().lower() not in ("0", "off", "false", "no"):
         threading.Thread(target=telegram_bot_supervisor, daemon=True).start()
         threading.Thread(target=follow_watch_loop, daemon=True).start()

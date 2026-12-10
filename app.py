@@ -260,9 +260,11 @@ from web.lanes import bp as lanes_bp
 from web.sales import bp as sales_bp
 from web.prices import bp as prices_bp
 from web.pixels import bp as pixels_bp
+from web.smart_search import bp as smart_search_bp
 
 for _bp in (auth_bp, scrape_bp, ads_bp, targets_bp, settings_bp, extension_bp, egress_bp,
-            global_market_bp, winning_bp, analysis_bp, categories_bp, backup_bp, lanes_bp, sales_bp, prices_bp, pixels_bp):
+            global_market_bp, winning_bp, analysis_bp, categories_bp, backup_bp, lanes_bp, sales_bp, prices_bp, pixels_bp,
+            smart_search_bp):
     app.register_blueprint(_bp)
 
 if __name__ == "__main__":
