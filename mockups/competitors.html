@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdsCloud — المنافسون (نموذج)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .search-row{display:flex;gap:10px;margin-bottom:14px}
+  .search-row .in{flex:1;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;color:var(--muted)}
+  .row a.go{border:1px solid var(--line);border-radius:9px;padding:6px 10px;font-size:13px;text-align:center;background:#fff}
+  .row .say{font-size:13px;color:#4a4540}
+  .row .say b{color:var(--ink)}
+  .profile{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin-top:30px}
+  .p-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px}
+  .p-card h3{margin:0 0 10px;font-size:15px}
+  .hero-prod{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px dashed var(--line)}
+  .hero-prod:first-of-type{border-top:0}
+  .hero-prod .ic{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;font-size:24px}
+</style>
+</head>
+<body data-page="competitors">
+<div class="app">
+  <main class="main">
+    <div class="top"><div class="crumbs">المنافسون · <b>ترتيب هذا الأسبوع</b></div>
+      <div class="top-actions"><div class="seg"><button>7 أيام</button><button class="on">30 يوم</button><button>90 يوم</button></div></div></div>
+    <div class="page">
+      <h1>🏪 المنافسون</h1>
+      <p class="sub">شكون يكبر وشكون يطيح. كل متجر عندو جملة وحدة تلخص واش راهو يدير.</p>
+
+      <div class="search-row">
+        <div class="in">🔎 اكتب اسم متجر، صفحة فيسبوك، أو رابط…</div>
+        <span class="select">📦 الفئة: الكل ▾</span>
+        <span class="select">📈 الحالة: الكل ▾</span>
+      </div>
+
+      <div class="table">
+        <div class="row head"><span>المتجر</span><span>الحالة</span><span>إعلانات نشطة</span><span>الاتجاه</span><span>الخلاصة</span><span></span></div>
+
+        <div class="row"><div class="who"><div class="lg" style="background:#2c6e63">D</div><div><b>dzhome-store.com</b><small>منزل ومطبخ</small></div></div>
+          <span><span class="v g">يكبر بسرعة</span></span><b>86</b>
+          <div><svg class="spark" data-pts="3,4,4,6,8,9,12,15,19,24" data-color="#1f9d55"></svg><span class="up" style="font-size:12px">+42%</span></div>
+          <span class="say">يركز على <b>مكنسة البخار</b> — ضاعف إعلاناتها مرتين.</span><a class="go" href="#p">افتح ←</a></div>
+
+        <div class="row"><div class="who"><div class="lg" style="background:#8b4fc9">B</div><div><b>Beauty Dz</b><small>تجميل</small></div></div>
+          <span><span class="v g">يكبر</span></span><b>51</b>
+          <div><svg class="spark" data-pts="5,5,6,6,7,9,10,10,13,15" data-color="#1f9d55"></svg><span class="up" style="font-size:12px">+28%</span></div>
+          <span class="say">يجرب <b>3 منتجات جديدة</b> كل أسبوع، يحتفظ بواحد.</span><a class="go" href="#p">افتح ←</a></div>
+
+        <div class="row"><div class="who"><div class="lg" style="background:#2f6fde">T</div><div><b>techshop.dz</b><small>إلكترونيات</small></div></div>
+          <span><span class="v o">جديد</span></span><b>34</b>
+          <div><svg class="spark" data-pts="0,0,1,2,4,6,9,11,14,17" data-color="#ee6b2d"></svg><span class="up" style="font-size:12px">جديد</span></div>
+          <span class="say">متجر عمرو <b>12 يوم</b>، دخل بقوة على السماعات.</span><a class="go" href="#p">افتح ←</a></div>
+
+        <div class="row"><div class="who"><div class="lg" style="background:#ee6b2d">N</div><div><b>Nadhafa Shop</b><small>تنظيف</small></div></div>
+          <span><span class="v b">مستقر</span></span><b>40</b>
+          <div><svg class="spark" data-pts="9,10,9,10,10,9,10,10,9,10" data-color="#2f6fde"></svg><span style="font-size:12px;color:var(--muted)">0%</span></div>
+          <span class="say">نفس <b>5 منتجات</b> منذ شهرين — رابح ومستقر.</span><a class="go" href="#p">افتح ←</a></div>
+
+        <div class="row"><div class="who"><div class="lg" style="background:#d6453d">K</div><div><b>Kolchi Dz</b><small>عام</small></div></div>
+          <span><span class="v r">يطيح</span></span><b>12</b>
+          <div><svg class="spark" data-pts="20,18,17,15,14,12,10,9,8,6" data-color="#d6453d"></svg><span class="down" style="font-size:12px">-55%</span></div>
+          <span class="say">حبس أغلب الإعلانات — <b>ما تقلدوش</b> حالياً.</span><a class="go" href="#p">افتح ←</a></div>
+      </div>
+
+      <!-- مختصر صفحة متجر -->
+      <div class="sec-head" id="p"><h2>👁 نظرة على: dzhome-store.com</h2><span><button class="btn ghost">🔔 راقب هذا المتجر</button></span></div>
+      <div class="kpis">
+        <div class="kpi"><small>إعلانات نشطة</small><b>86</b><span class="delta up">▲ 25 في 7 أيام</span></div>
+        <div class="kpi"><small>منتجات يبيعها</small><b>14</b><span class="delta empty-note">3 منها رابحة</span></div>
+        <div class="kpi"><small>إعلانات جديدة / 30 يوم</small><b>61</b><span class="delta empty-note">يجدد بزاف = يختبر</span></div>
+        <div class="kpi"><small>ينشر كل</small><b>6 ساعات</b><span class="delta empty-note">آخر إعلان: اليوم</span></div>
+      </div>
+      <div class="profile">
+        <div class="p-card"><h3>📈 النشاط عبر الزمن</h3><svg class="spark" style="height:150px" data-pts="20,22,21,25,28,30,29,35,40,44,50,55,61,70,78,86" data-color="#ee6b2d"></svg></div>
+        <div class="p-card"><h3>🏆 المنتج البطل والمنتجات الرابحة</h3>
+          <a class="hero-prod" href="ad.html"><div class="ic t1">🧹</div><div><b>مكنسة بخار يدوية</b><div class="empty-note">47 يوم · 9 إعلانات</div></div><span class="v g" style="margin-inline-start:auto">البطل</span></a>
+          <a class="hero-prod" href="ad.html"><div class="ic t5">🍳</div><div><b>مقلاة هوائية</b><div class="empty-note">رجع منذ 12 يوم</div></div><span class="v b" style="margin-inline-start:auto">رجع</span></a>
+          <a class="hero-prod" href="ad.html"><div class="ic t2">🔦</div><div><b>كشاف LED</b><div class="empty-note">جربو 8 أيام وحبس</div></div><span class="v r" style="margin-inline-start:auto">فشل</span></a>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

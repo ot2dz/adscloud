@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdsCloud — محفوظاتي (نموذج)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .layout{display:grid;grid-template-columns:1fr 340px;gap:20px}
+  .folders{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+  .fold{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;gap:10px;align-items:center}
+  .fold.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+  .fold small{color:var(--muted);font-weight:400}
+  .alerts{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px;position:sticky;top:80px}
+  .alerts h3{margin:0 0 10px;font-size:15px;display:flex;justify-content:space-between}
+  .al{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+  .al:first-of-type{border-top:0}
+  .al .ic{width:32px;height:32px;flex:none;border-radius:9px;display:grid;place-items:center}
+  .al small{display:block;color:var(--faint);font-size:11px;margin-top:2px}
+  .rule{display:flex;align-items:center;gap:8px;background:var(--soft);border-radius:10px;padding:8px 10px;font-size:13px;margin-top:8px}
+  .toggle{margin-inline-start:auto;width:34px;height:20px;border-radius:20px;background:var(--green);position:relative}
+  .toggle::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+</style>
+</head>
+<body data-page="saved">
+<div class="app">
+  <main class="main">
+    <div class="top"><div class="crumbs">محفوظاتي</div><div class="top-actions"><button class="btn">＋ مجلد جديد</button></div></div>
+    <div class="page">
+      <h1>⭐ محفوظاتي</h1>
+      <p class="sub">كل واش حفظتو في بلاصة وحدة — منتجات، متاجر، وإعلانات. ونبهوك وقت ما يتبدل حاجة.</p>
+
+      <div class="layout">
+        <div>
+          <div class="folders">
+            <span class="fold on">📁 منتجات للتجربة <small>6</small></span>
+            <span class="fold">🏪 منافسين نراقبهم <small>5</small></span>
+            <span class="fold">🎬 إعلانات عجبتني <small>3</small></span>
+            <span class="fold">📁 أفكار رمضان <small>0</small></span>
+          </div>
+          <div class="grid" id="saved"></div>
+        </div>
+
+        <aside class="alerts">
+          <h3>🔔 التنبيهات <span class="v o">3 جديدة</span></h3>
+          <div class="al"><div class="ic" style="background:var(--green-soft)">📈</div><div><b>مكنسة بخار يدوية</b> تبدلت من "تحت التجربة" إلى <b style="color:var(--green)">يسكايل</b><small>قبل ساعتين</small></div></div>
+          <div class="al"><div class="ic" style="background:var(--brand-soft)">🏪</div><div><b>متجر جديد</b> دخل على "جهاز تدليك الرقبة" بسعر 4,900 دج<small>اليوم 09:14</small></div></div>
+          <div class="al"><div class="ic" style="background:var(--red-soft)">⛔</div><div><b>Kolchi Dz</b> حبس 8 إعلانات — ممكن منتج فشل<small>أمس</small></div></div>
+          <div class="al"><div class="ic" style="background:var(--blue-soft)">🔁</div><div><b>مقلاة هوائية</b> رجعت بعد توقف 60 يوم<small>منذ 3 أيام</small></div></div>
+
+          <h3 style="margin-top:16px">⚙️ نبهني كي…</h3>
+          <div class="rule">📈 منتج محفوظ يبدا يسكايل<span class="toggle"></span></div>
+          <div class="rule">🏪 متجر نراقبو يطلق منتج جديد<span class="toggle"></span></div>
+          <div class="rule">🔥 منتج جديد رابح في فئة "منزل"<span class="toggle"></span></div>
+          <div class="rule">📲 ابعث التنبيهات على تيليغرام<span class="toggle"></span></div>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script>
+  document.getElementById('saved').innerHTML = [0,1,2,3,5,6].map(i => productCard(PRODUCTS[i])).join('').replaceAll('>☆<', '>⭐<');
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

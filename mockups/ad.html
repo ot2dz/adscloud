@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdsCloud — تفاصيل المنتج (نموذج)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .backdrop{position:fixed;inset:0;background:rgba(30,22,16,.45);z-index:20;display:flex;align-items:center;justify-content:center;padding:24px}
+  .modal{background:var(--bg);border-radius:20px;width:min(1120px,100%);height:min(780px,100%);display:grid;grid-template-columns:400px 1fr;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.25)}
+  .phone-side{background:#f3efeb;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;gap:14px}
+  .phone{width:320px;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 8px 26px rgba(0,0,0,.08)}
+  .ph-head{display:flex;gap:9px;align-items:center;padding:10px 12px}
+  .ph-head .lg{width:34px;height:34px;border-radius:50%;background:#2c6e63;color:#fff;display:grid;place-items:center;font-weight:700}
+  .ph-head small{display:block;color:var(--muted);font-size:11px}
+  .ph-text{padding:0 12px 10px;font-size:13px}
+  .ph-media{height:300px;background:linear-gradient(135deg,#fde7d9,#f7c3a4);display:grid;place-items:center;font-size:110px;position:relative}
+  .ph-media .play{position:absolute;width:56px;height:56px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;font-size:20px}
+  .ph-cta{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#f7f7f7;font-size:13px}
+  .ph-cta b{background:#e4e6eb;border-radius:6px;padding:5px 10px;font-size:12px}
+  .ph-tools{display:flex;gap:6px}
+  .ph-tools button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 11px;font-size:13px}
+
+  .info{display:flex;flex-direction:column;min-width:0}
+  .info-head{display:flex;align-items:center;gap:12px;padding:16px 22px 0}
+  .info-head h2{margin:0;font-size:19px}
+  .info-head .x{margin-inline-start:auto;border:1px solid var(--line);background:#fff;border-radius:10px;width:34px;height:34px}
+  .tabs{display:flex;gap:4px;padding:12px 22px 0;border-bottom:1px solid var(--line)}
+  .tabs button{border:0;background:transparent;padding:10px 12px;font-size:14px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs button.on{color:var(--brand-ink);border-color:var(--brand);font-weight:600}
+  .tab-body{padding:18px 22px 26px;overflow:auto;flex:1}
+  .pane{display:none}.pane.on{display:block}
+
+  .verdict{background:linear-gradient(135deg,#e6f6ec,#f4fbf6);border:1px solid #c9ead5;border-radius:16px;padding:16px 18px;display:flex;gap:14px;align-items:flex-start}
+  .verdict .big{font-size:34px;line-height:1}
+  .verdict h3{margin:0 0 4px;font-size:18px;color:#146b3a}
+  .verdict p{margin:0;color:#2f5e43}
+  .meter{display:flex;gap:4px;margin-top:10px}
+  .meter i{height:8px;flex:1;border-radius:4px;background:#cfe9d9}
+  .meter i.f{background:var(--green)}
+
+  .box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-top:14px}
+  .box h4{margin:0 0 10px;font-size:14px;display:flex;gap:8px;align-items:center}
+  .checks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .check{display:flex;gap:8px;align-items:flex-start;font-size:13px;background:var(--soft);border-radius:10px;padding:8px 10px}
+  .calc{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .calc div{background:var(--soft);border-radius:10px;padding:10px}
+  .calc small{color:var(--muted);font-size:12px;display:block}
+  .calc b{font-size:17px}
+  .calc .hl{background:var(--green-soft)}.calc .hl b{color:var(--green)}
+  .angle{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+  .angle:first-of-type{border-top:0}
+  .angle .tag{flex:none;background:var(--brand-soft);color:var(--brand-ink);border-radius:8px;padding:2px 8px;font-size:12px;font-weight:600}
+  .window{display:flex;align-items:center;gap:10px;margin-top:6px}
+  .window .bar{flex:1;height:10px;border-radius:6px;background:linear-gradient(90deg,var(--green) 0%,var(--amber) 60%,var(--red) 100%);position:relative}
+  .window .bar i{position:absolute;top:-5px;right:35%;width:4px;height:20px;background:var(--ink);border-radius:2px}
+
+  .kgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .kgrid .kpi b{font-size:24px}
+  .copybox{background:var(--soft);border-radius:12px;padding:12px 14px;white-space:pre-line;font-size:14px}
+  .seller{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+  .seller:first-child{border-top:0}
+  .seller .lg{width:34px;height:34px;border-radius:9px;color:#fff;display:grid;place-items:center;font-weight:700}
+  .seller small{display:block;color:var(--muted);font-size:12px}
+  .seller .r{margin-inline-start:auto;text-align:left;font-size:12px;color:var(--muted)}
+  .seller .r b{display:block;color:var(--ink);font-size:14px}
+  .bg-page{filter:blur(1px);opacity:.6}
+</style>
+</head>
+<body data-page="winners">
+<div class="app">
+  <main class="main bg-page">
+    <div class="top"><div class="crumbs">منتجات رابحة</div></div>
+    <div class="page"><h1>🔥 منتجات رابحة</h1><div class="grid" id="bg"></div></div>
+  </main>
+</div>
+
+<div class="backdrop">
+  <div class="modal">
+    <!-- left: ad as it appears on the phone -->
+    <div class="phone-side">
+      <div class="phone">
+        <div class="ph-head"><div class="lg">D</div><div><b>Dz Home Store</b><small>ممول · 🇩🇿</small></div><span style="margin-inline-start:auto;color:var(--muted)">⋯</span></div>
+        <div class="ph-text">🧹 نظفي الزرابي والكنابي بالبخار بلا ما تتعبي! تقتل 99% من الميكروبات… <b>المزيد</b></div>
+        <div class="ph-media">🧹<span class="play">▶</span></div>
+        <div class="ph-cta"><span>dzhome-store.com<br><b style="background:none;padding:0;font-size:13px">مكنسة بخار يدوية</b></span><b>اطلب الآن</b></div>
+      </div>
+      <div class="ph-tools"><button>⬇️ تحميل الفيديو</button><button>⭐ حفظ</button><button>🔔 تنبيه</button><button>↗ مكتبة Meta</button></div>
+    </div>
+
+    <!-- right: details -->
+    <div class="info">
+      <div class="info-head">
+        <div><h2>مكنسة بخار يدوية</h2><span style="color:var(--muted);font-size:13px">منزل · أول ظهور 25 أكتوبر</span></div>
+        <span class="v g">يسكايل الآن</span>
+        <a class="x" href="winners.html" style="display:grid;place-items:center">✕</a>
+      </div>
+      <div class="tabs">
+        <button class="on" data-t="todo">🧭 واش نعمل؟</button>
+        <button data-t="nums">📊 الأرقام</button>
+        <button data-t="copy">📝 النص والفيديو</button>
+        <button data-t="sellers">🏪 شكون يبيعو <span class="count" style="font-size:11px;background:var(--soft);border-radius:10px;padding:0 6px">5</span></button>
+      </div>
+      <div class="tab-body">
+
+        <!-- واش نعمل -->
+        <div class="pane on" id="todo">
+          <div class="verdict">
+            <div class="big">✅</div>
+            <div style="flex:1">
+              <h3>يستاهل التجربة — بسرعة</h3>
+              <p>الطلب حقيقي ومازال يكبر، والسوق مازال ما تشبعش. عندك تقريباً <b>2 إلى 3 أسابيع</b> قبل ما يدخلو بزاف.</p>
+              <div class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i></div>
+              <small style="color:#2f5e43">قوة الفرصة: 4 من 5</small>
+            </div>
+          </div>
+
+          <div class="box">
+            <h4>🔍 علاش قلنا هكا؟</h4>
+            <div class="checks">
+              <div class="check">✅ <span><b>5 متاجر</b> يبيعوه في نفس الوقت</span></div>
+              <div class="check">✅ <span>أقدم إعلان يخدم منذ <b>47 يوم</b></span></div>
+              <div class="check">✅ <span>الإعلانات <b>تضاعفت</b> في 14 يوم</span></div>
+              <div class="check">⚠️ <span>متجرين جدد دخلو <b>هذا الأسبوع</b></span></div>
+            </div>
+          </div>
+
+          <div class="box">
+            <h4>💰 حساب سريع للربح <span class="empty-note" style="font-weight:400">— تقديري، بدّل الأرقام حسبك</span></h4>
+            <div class="calc">
+              <div><small>سعر البيع عند المنافسين</small><b>4,900 دج</b></div>
+              <div><small>سعر الشراء التقريبي (1688)</small><b>~1,600 دج</b></div>
+              <div><small>أقصى تكلفة إعلان للطلبية</small><b>900 دج</b></div>
+              <div class="hl"><small>ربحك المتوقع للطلبية</small><b>~1,400 دج</b></div>
+            </div>
+          </div>
+
+          <div class="box">
+            <h4>🎯 الزوايا اللي يخدمو بيها</h4>
+            <div class="angle"><span class="tag">الأقوى</span><span>"نظافة بلا تعب" — مرا تنظف الزربية في دقيقة، قبل/بعد. <b>3 متاجر</b> يستعملوها.</span></div>
+            <div class="angle"><span class="tag">صحة</span><span>"يقتل الميكروبات والقمل" — موجهة للأمهات.</span></div>
+            <div class="angle"><span class="tag">فرصة</span><span>زاوية <b>"قبل العيد / تنظيف رمضان"</b> ما حد استعملها مازال 👀</span></div>
+          </div>
+
+          <div class="box">
+            <h4>⏳ نافذة الدخول</h4>
+            <div class="window"><span style="font-size:12px;color:var(--green)">مفتوحة</span><div class="bar"><i></i></div><span style="font-size:12px;color:var(--red)">متشبعة</span></div>
+            <p class="empty-note" style="margin:8px 0 0">كي يوصل عدد المتاجر لـ 10 أو أكثر، يولي صعيب تربح بنفس السعر.</p>
+          </div>
+
+          <div style="display:flex;gap:10px;margin-top:16px">
+            <button class="btn">⭐ حفظ في "منتجات للتجربة"</button>
+            <button class="btn ghost">🔔 نبهني إذا تبدلت حالتو</button>
+            <button class="btn ghost">✍️ اكتبلي سكريبت إعلان</button>
+          </div>
+        </div>
+
+        <!-- الأرقام -->
+        <div class="pane" id="nums">
+          <div class="kgrid">
+            <div class="kpi"><small>🏆 ترتيبو عند المتجر</small><b>#1 <span class="empty-note">من 14</span></b><svg class="spark" data-pts="1,2,2,4,5,7,8,9,11,12"></svg></div>
+            <div class="kpi"><small>⏱ مدة التشغيل</small><b>47 يوم</b><span class="empty-note">منذ 25 أكتوبر</span></div>
+            <div class="kpi"><small>📢 إعلانات نشطة (كل المتاجر)</small><b>23</b><span class="delta up">▲ 11 في 14 يوم</span></div>
+            <div class="kpi"><small>🔁 نسخ من نفس الإعلان</small><b>6</b><span class="empty-note">المتجر يكرر الإعلان = يربح</span></div>
+          </div>
+          <div class="box"><h4>📈 عدد الإعلانات يومياً</h4><svg class="spark" style="height:110px" data-pts="1,1,2,2,3,3,4,6,6,7,9,10,12,14,15,18,20,23" data-color="#1f9d55"></svg></div>
+          <div class="box"><h4>ℹ️ تفاصيل</h4>
+            <div class="checks">
+              <div class="check">📱 فيسبوك + إنستغرام</div><div class="check">🎬 فيديو 32 ثانية</div>
+              <div class="check">🛒 زر: اطلب الآن</div><div class="check">🌐 صفحة هبوط (ليس رسائل)</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- النص -->
+        <div class="pane" id="copy">
+          <div class="box" style="margin-top:0"><h4>📝 نص الإعلان <button class="pill-btn" style="margin-inline-start:auto">📋 نسخ</button></h4>
+            <div class="copybox">🧹 نظفي الزرابي والكنابي بالبخار بلا ما تتعبي!
+✅ تقتل 99% من الميكروبات
+✅ تسخن في 30 ثانية
+✅ خفيفة وسهلة الاستعمال
+🚚 التوصيل لـ 58 ولاية — الدفع عند الاستلام
+👇 اطلبي الآن قبل نفاذ الكمية</div></div>
+          <div class="box"><h4>🎙 كلام الفيديو (مكتوب) <button class="pill-btn" style="margin-inline-start:auto">📋 نسخ</button></h4>
+            <div class="copybox">"شوفي هذي الزربية… قداش من عام ما تغسلتش. دوكا بدقيقة وحدة…"</div></div>
+          <div class="box"><h4>🧩 تركيبة الفيديو</h4>
+            <div class="angle"><span class="tag">0–3 ث</span><span>الخطّاف: زربية موسخة بزاف</span></div>
+            <div class="angle"><span class="tag">3–20 ث</span><span>عرض المنتج قبل/بعد</span></div>
+            <div class="angle"><span class="tag">20–32 ث</span><span>السعر + التوصيل + اطلب الآن</span></div>
+          </div>
+        </div>
+
+        <!-- المتاجر -->
+        <div class="pane" id="sellers">
+          <div class="box" style="margin-top:0">
+            <div class="seller"><div class="lg" style="background:#2c6e63">D</div><div><b>dzhome-store.com</b><small>أول من بدأ · منذ 47 يوم</small></div><div class="r"><b>4,900 دج</b>9 إعلانات</div><span class="v g">يسكايل</span></div>
+            <div class="seller"><div class="lg" style="background:#ee6b2d">N</div><div><b>Nadhafa Shop</b><small>منذ 31 يوم</small></div><div class="r"><b>5,200 دج</b>6 إعلانات</div><span class="v g">مستمر</span></div>
+            <div class="seller"><div class="lg" style="background:#2f6fde">M</div><div><b>maison-dz.store</b><small>منذ 18 يوم</small></div><div class="r"><b>4,500 دج</b>4 إعلانات</div><span class="v g">يكبر</span></div>
+            <div class="seller"><div class="lg" style="background:#8b4fc9">B</div><div><b>Bayti Plus</b><small>دخل هذا الأسبوع</small></div><div class="r"><b>4,700 دج</b>2 إعلانات</div><span class="v a">يجرب</span></div>
+            <div class="seller"><div class="lg" style="background:#d6453d">K</div><div><b>Kolchi Dz</b><small>دخل هذا الأسبوع</small></div><div class="r"><b>3,900 دج</b>2 إعلانات</div><span class="v a">يجرب</span></div>
+          </div>
+          <div class="explain">💡 <div>أرخص سعر <b>3,900 دج</b> عند متجر جديد — راقبو، إذا حبس بعد أسبوع معناها السعر هذا ما يخرجش.</div></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script>
+  document.getElementById('bg').innerHTML = PRODUCTS.map(productCard).join('');
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.t));
+  });
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdsCloud — الرئيسية (نموذج)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .hero{text-align:center;padding:40px 20px 10px;background:radial-gradient(ellipse at top,#fdeee6 0%,rgba(252,251,250,0) 65%);border-radius:24px}
+  .hero h1{font-size:32px}
+  .hero h1 span{color:var(--brand)}
+  .big-search{max-width:680px;margin:22px auto 12px;display:flex;align-items:center;gap:10px;background:#fff;border:1.5px solid #f3c9b3;border-radius:16px;padding:8px 8px 8px 8px;box-shadow:0 10px 30px rgba(238,107,45,.10)}
+  .big-search input{flex:1;border:0;outline:0;font:inherit;font-size:16px;padding:8px 10px;background:transparent}
+  .big-search .cam{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px;color:var(--muted)}
+  .chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:6px 14px;font-size:13px}
+  .chip:hover{border-color:var(--brand);color:var(--brand-ink)}
+  .pulse{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:28px}
+  .pulse .kpi b{font-size:24px}
+  .store-row{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .store-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:10px}
+  .store-card .who .lg{width:42px;height:42px}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .step{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;gap:12px}
+  .step .n{width:34px;height:34px;flex:none;border-radius:50%;background:var(--brand-soft);color:var(--brand-ink);display:grid;place-items:center;font-weight:700}
+  .step p{margin:2px 0 0;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body data-page="home">
+<div class="app">
+  <main class="main">
+    <div class="top">
+      <div class="crumbs">الخميس 11 ديسمبر · <b>آخر تحديث قبل 12 دقيقة</b></div>
+      <div class="top-actions"><span class="pill-btn">🔔 <b style="color:var(--brand)">3</b> تنبيهات</span><span class="pill-btn">🇩🇿 الجزائر</span></div>
+    </div>
+    <div class="page">
+
+      <section class="hero" id="search">
+        <h1>مرحباً عثمان، <span>واش حاب تبيع؟</span></h1>
+        <p class="sub">اكتب المنتج بكلامك العادي، ونقولك إذا كان رابح وشكون يبيعو.</p>
+        <div class="big-search">
+          <span style="font-size:18px;padding-right:6px">🔎</span>
+          <input placeholder="مثلاً: مكنسة بخار للزرابي، أو جهاز تدليك للرقبة…">
+          <button class="cam" title="ابحث بصورة">📷 صورة</button>
+          <button class="btn">ابحث</button>
+        </div>
+        <div class="chips">
+          <span style="color:var(--muted);font-size:13px;padding:6px 0">✨ جرّب:</span>
+          <a class="chip" href="winners.html">منتجات مطبخ تسكايل</a>
+          <a class="chip" href="winners.html">أدوات تنظيف تحت 5000 دج</a>
+          <a class="chip" href="winners.html">منتجات رجعت قبل رمضان</a>
+          <a class="chip" href="winners.html">هدايا للأطفال</a>
+        </div>
+      </section>
+
+      <div class="pulse">
+        <div class="kpi"><small>منتجات تسكايل اليوم</small><b>37</b><span class="delta up">▲ 6 من أمس</span></div>
+        <div class="kpi"><small>منتجات رجعت بعد توقف</small><b>12</b><span class="delta up">▲ 3 هذا الأسبوع</span></div>
+        <div class="kpi"><small>متاجر جديدة ظهرت</small><b>58</b><span class="delta empty-note">في آخر 7 أيام</span></div>
+        <div class="kpi"><small>إعلانات نشطة في السوق</small><b>24,310</b><span class="delta empty-note">محدّثة كل ساعة</span></div>
+      </div>
+
+      <div class="sec-head"><h2>🔥 منتجات تسكايل هذا الأسبوع <span class="hint">— عدد إعلاناتها يزيد كل يوم</span></h2><a href="winners.html">شوف الكل ←</a></div>
+      <div class="grid" id="g1"></div>
+
+      <div class="sec-head"><h2>🔁 رجعت بعد توقف <span class="hint">— غالباً طلب موسمي، فرصة قبل ما يتشبع</span></h2><a href="winners.html">شوف الكل ←</a></div>
+      <div class="grid" id="g2"></div>
+
+      <div class="sec-head"><h2>🚀 متاجر تكبر بسرعة</h2><a href="competitors.html">كل المنافسين ←</a></div>
+      <div class="store-row">
+        <a class="store-card" href="competitors.html">
+          <div class="who"><div class="lg" style="background:#2c6e63">D</div><div><b>dzhome-store.com</b><small>منزل ومطبخ · 14 منتج</small></div><span class="v g" style="margin-inline-start:auto">يكبر</span></div>
+          <svg class="spark" data-pts="3,4,4,6,8,9,12,15,19,24" data-color="#1f9d55"></svg>
+          <div class="stats"><div><b>86</b>إعلان نشط</div><div><b class="up">+42%</b>هذا الأسبوع</div><div><b>3</b>منتجات رابحة</div></div>
+        </a>
+        <a class="store-card" href="competitors.html">
+          <div class="who"><div class="lg" style="background:#8b4fc9">B</div><div><b>Beauty Dz</b><small>تجميل · 9 منتجات</small></div><span class="v g" style="margin-inline-start:auto">يكبر</span></div>
+          <svg class="spark" data-pts="5,5,6,6,7,9,10,10,13,15" data-color="#1f9d55"></svg>
+          <div class="stats"><div><b>51</b>إعلان نشط</div><div><b class="up">+28%</b>هذا الأسبوع</div><div><b>2</b>منتجات رابحة</div></div>
+        </a>
+        <a class="store-card" href="competitors.html">
+          <div class="who"><div class="lg" style="background:#2f6fde">T</div><div><b>techshop.dz</b><small>إلكترونيات · 22 منتج</small></div><span class="v o" style="margin-inline-start:auto">جديد</span></div>
+          <svg class="spark" data-pts="0,0,1,2,4,6,9,11,14,17" data-color="#ee6b2d"></svg>
+          <div class="stats"><div><b>34</b>إعلان نشط</div><div><b>12 يوم</b>عمر المتجر</div><div><b>1</b>منتج رابح</div></div>
+        </a>
+      </div>
+
+      <div class="sec-head"><h2>🧭 أول مرة هنا؟ ثلاث خطوات</h2></div>
+      <div class="steps">
+        <div class="step"><div class="n">1</div><div><b>اختار منتج أخضر</b><p>الشارة الخضراء معناها المنتج يربح عند متاجر أخرى منذ مدة.</p></div></div>
+        <div class="step"><div class="n">2</div><div><b>افتح "واش نعمل؟"</b><p>نحسبولك السعر، الهامش، والزاوية اللي يخدم بيها المنافس.</p></div></div>
+        <div class="step"><div class="n">3</div><div><b>احفظو وفعّل تنبيه</b><p>نبعثولك إذا تبدلت حالته أو دخل متجر جديد عليه.</p></div></div>
+      </div>
+
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script>
+  document.getElementById('g1').innerHTML = PRODUCTS.filter(p => p.v === 'g').map(productCard).join('');
+  document.getElementById('g2').innerHTML = PRODUCTS.filter(p => p.v === 'b').map(productCard).join('');
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

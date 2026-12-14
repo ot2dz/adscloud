@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdsCloud — منتجات رابحة (نموذج)</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:14px 2px 18px}
+  .legend span{display:inline-flex;gap:6px;align-items:center}
+  .adv-panel{display:none;grid-template-columns:repeat(4,1fr);gap:10px;background:#fff;border:1px dashed var(--line);border-radius:var(--r);padding:12px;margin-top:10px}
+  .adv-panel.open{display:grid}
+  .locked{position:relative}
+  .lock-overlay{position:absolute;inset:0;background:linear-gradient(180deg,rgba(252,251,250,0) 0%,rgba(252,251,250,.95) 45%);display:flex;align-items:flex-end;justify-content:center;padding-bottom:30px;border-radius:var(--r)}
+  .lock-box{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 22px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+  .lock-box p{margin:4px 0 12px;color:var(--muted)}
+</style>
+</head>
+<body data-page="winners">
+<div class="app">
+  <main class="main">
+    <div class="top">
+      <div class="crumbs">منتجات رابحة · <b>128 منتج</b></div>
+      <div class="top-actions"><span class="pill-btn">❓ كيفاش نقرا هذي الصفحة؟</span></div>
+    </div>
+    <div class="page">
+      <h1>🔥 منتجات رابحة</h1>
+      <p class="sub">منتجات تربح عند متاجر جزائرية الآن. رتبناها من الأقوى للأضعف — ما تحتاجش تحلل، الحكم مكتوب على كل منتج.</p>
+
+      <div class="filters">
+        <div class="seg">
+          <button class="on">الكل</button>
+          <button>🟢 يسكايل</button>
+          <button>🔵 رجع</button>
+          <button>🟠 تحت التجربة</button>
+          <button>🔴 توقف</button>
+        </div>
+        <span class="select">📦 الفئة: الكل ▾</span>
+        <span class="select">📅 آخر 30 يوم ▾</span>
+        <span class="select">💰 السعر: الكل ▾</span>
+        <button class="adv" onclick="document.getElementById('adv').classList.toggle('open')">⚙️ فلاتر متقدمة</button>
+      </div>
+      <div class="adv-panel" id="adv">
+        <span class="select">عدد المتاجر ▾</span><span class="select">فيديو / صورة ▾</span>
+        <span class="select">فيسبوك / إنستغرام ▾</span><span class="select">اللغة ▾</span>
+        <span class="select">زر الطلب (CTA) ▾</span><span class="select">صفحة هبوط / رسائل ▾</span>
+        <span class="select">عمر أقدم إعلان ▾</span><span class="select">الكلمة المفتاحية ▾</span>
+      </div>
+
+      <div class="legend">
+        <span><span class="v g">يسكايل</span> الإعلانات تزيد — الطلب حقيقي</span>
+        <span><span class="v b">رجع</span> توقف ثم رجع — غالباً موسمي</span>
+        <span><span class="v a">تحت التجربة</span> بكري نحكمو</span>
+        <span><span class="v r">توقف</span> المتاجر حبسوه — تجنبو</span>
+      </div>
+
+      <div class="explain">💡 <div><b>نصيحة للمبتدئ:</b> ابدا بالمنتجات الخضراء اللي فيها <b>3 متاجر أو أكثر</b> وعمرها <b>أكثر من 3 أسابيع</b>. هذي منتجات مجرّبة، وباقي فيها مكان.</div></div>
+
+      <div class="grid" id="all"></div>
+
+      <div class="locked" style="margin-top:16px">
+        <div class="grid" id="more" style="filter:blur(3px);pointer-events:none"></div>
+        <div class="lock-overlay"><div class="lock-box">
+          <b style="font-size:16px">🔒 باقي 120 منتج رابح</b>
+          <p>الخطة المجانية تعرض 8 منتجات في اليوم.</p>
+          <button class="btn">⚡ افتح الكل</button>
+        </div></div>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script>
+  document.getElementById('all').innerHTML = PRODUCTS.map(productCard).join('');
+  document.getElementById('more').innerHTML = PRODUCTS.slice(0, 4).map(productCard).join('');
+  document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.seg button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    const map = {'🟢 يسكايل': 'g', '🔵 رجع': 'b', '🟠 تحت التجربة': 'a', '🔴 توقف': 'r'};
+    const k = map[b.textContent.trim()];
+    document.getElementById('all').innerHTML = PRODUCTS.filter(p => !k || p.v === k).map(productCard).join('');
+    window.drawSparks && window.drawSparks();
+  });
+</script>
+<script src="shell.js"></script>
+</body>
+</html>
