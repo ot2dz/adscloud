@@ -47,14 +47,14 @@ async function loadGlobalTargets() {
   el.innerHTML = rows.map(t => `
     <tr>
       <td class="py-3 px-5">
-        <div class="font-bold text-[#102a56] text-sm">${t.type === 'keyword' ? '🔎 ' : '🏪 '}${escT(t.label || t.target_value)}</div>
+        <div class="font-bold text-ink text-sm">${t.type === 'keyword' ? '🔎 ' : '🏪 '}${escT(t.label || t.target_value)}</div>
         <div class="text-[11px] text-slate-500 font-mono">${escT(t.target_value)}${t.type === 'keyword' ? (Number(t.exact_phrase ?? 1) ? ' · 🎯 مطابق' : ' · 🔍 واسع') : ''}</div>
       </td>
       <td class="px-5 text-xs font-bold text-slate-700">${escT(globalCountryName(t.country))}</td>
       <td class="px-5 text-xs font-bold num">${t.ads_count || 0}</td>
       <td class="px-5 text-xs text-slate-500 font-mono">${t.last_scraped_at ? escT(String(t.last_scraped_at).slice(0, 16).replace('T', ' ')) : 'لم يُفحص بعد'}</td>
       <td class="px-5 text-center whitespace-nowrap">
-        <button data-id="${Number(t.id)}" data-label="${escT(t.label || t.target_value)}" onclick="openGlobalActivityEl(this)" class="text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-[#eef6ff] text-slate-700 border border-[#cfe0f5] font-bold transition">سجل النشاط</button>
+        <button data-id="${Number(t.id)}" data-label="${escT(t.label || t.target_value)}" onclick="openGlobalActivityEl(this)" class="text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-brand-soft text-slate-700 border border-line font-bold transition">سجل النشاط</button>
         <button onclick="scanGlobalTarget(${Number(t.id)}, this)" class="text-xs px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition">فحص الآن</button>
         <button onclick="delGlobalTarget(${Number(t.id)})" class="text-rose-600 hover:text-rose-700 text-xs px-2 font-bold" title="حذف">حذف</button>
       </td>
@@ -100,8 +100,8 @@ function renderGlobalStateStrip(counts) {
     const n = key ? (counts[key] || 0) : strong;
     const on = val === cur;
     return `<button type="button" data-state="${escT(val)}" onclick="setGlobalState(this.dataset.state)"
-      class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${on ? 'bg-[#174ea6] text-white border-[#174ea6]' : 'bg-white text-slate-700 border-[#cfe0f5] hover:bg-[#eef6ff]'} ${!n && val ? 'opacity-50' : ''}">
-      ${escT(label)} <span class="num ${on ? 'text-white' : 'text-[#174ea6]'}">${n}</span></button>`;
+      class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${on ? 'bg-[#174ea6] text-white border-[#174ea6]' : 'bg-white text-slate-700 border-line hover:bg-brand-soft'} ${!n && val ? 'opacity-50' : ''}">
+      ${escT(label)} <span class="num ${on ? 'text-white' : 'text-brand-ink'}">${n}</span></button>`;
   }).join('');
 }
 
@@ -158,12 +158,12 @@ function globalCardHtml(p) {
   const title = escT((p.page_name || '') + ' — ' + (g.count || 1) + ' إعلان لنفس المنتج');
   const kws = (p.keywords || []).slice(0, 2).map(k => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">🔎 ${escT(k)}</span>`).join('');
   const scoreTone = score >= 70 ? 'bg-emerald-100 text-emerald-800' : (score >= 40 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600');
-  const stat = (n, label, cls = 'text-[#102a56]') => `
+  const stat = (n, label, cls = 'text-ink') => `
     <div class="flex-1 rounded-xl bg-[#f6f9fe] py-2 text-center">
       <div class="num font-bold text-base ${cls}">${n}</div>
       <div class="text-[10.5px] text-slate-500 font-semibold">${label}</div>
     </div>`;
-  const iconBtn = 'w-10 h-10 shrink-0 flex items-center justify-center rounded-xl border border-[#d7e3f4] text-[#174ea6] hover:bg-[#eef5ff] transition';
+  const iconBtn = 'w-10 h-10 shrink-0 flex items-center justify-center rounded-xl border border-[#d7e3f4] text-brand-ink hover:bg-[#eef5ff] transition';
   return `
   <article class="bg-white border border-[#d7e3f4] rounded-2xl overflow-hidden flex flex-col h-full shadow-[0_6px_18px_rgba(23,43,77,0.05)] hover:shadow-lg hover:-translate-y-0.5 transition duration-200">
     <div class="relative w-full aspect-[16/10] shrink-0 overflow-hidden bg-[#eef3f9]">
@@ -171,11 +171,11 @@ function globalCardHtml(p) {
       ${video ? `<button type="button" data-src="${video}" onclick="playCardVideo(this)" title="تشغيل الفيديو" class="absolute inset-0 flex items-center justify-center group">
           <span class="w-14 h-14 rounded-full bg-black/55 group-hover:bg-black/75 text-white flex items-center justify-center text-2xl shadow-lg transition">▶</span></button>` : ''}
       <span class="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold shadow-sm pointer-events-none ${active ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'}">${status}</span>
-      <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-white/95 text-[#102a56] text-[11px] font-bold shadow-sm pointer-events-none">${countryFlag(p.country)} ${escT(globalCountryName(p.country))}</span>
+      <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-white/95 text-ink text-[11px] font-bold shadow-sm pointer-events-none">${countryFlag(p.country)} ${escT(globalCountryName(p.country))}</span>
     </div>
     <div class="p-4 flex flex-col gap-2.5 flex-1">
       <div class="min-w-0">
-        <h3 class="font-bold text-[14.5px] text-[#102a56] truncate" title="${escT(p.page_name || '')}">${escT(p.page_name || 'صفحة غير معروفة')}</h3>
+        <h3 class="font-bold text-[14.5px] text-ink truncate" title="${escT(p.page_name || '')}">${escT(p.page_name || 'صفحة غير معروفة')}</h3>
         <div class="text-[11.5px] text-slate-500 font-mono truncate mt-0.5" dir="ltr" style="text-align:right">${escT(p.store_domain || '')}</div>
       </div>
       ${p.dz && p.dz.name ? `<div class="text-[13px] font-bold text-slate-800 truncate" title="اسم المنتج (ذكاء اصطناعي)">📦 ${escT(p.dz.name)}</div>` : ''}
@@ -240,7 +240,7 @@ async function loadGlobalProducts(more) {
   }
   const html = products.map(globalCardHtml).join('');
   if (more) grid.insertAdjacentHTML('beforeend', html);
-  else grid.innerHTML = html || '<div class="col-span-full py-16 text-center text-slate-500 font-bold bg-white border border-[#cfe0f5] rounded-2xl">لا توجد منتجات بعد. افحص كلمة أو متجراً، أو غيّر الفلتر.</div>';
+  else grid.innerHTML = html || '<div class="col-span-full py-16 text-center text-slate-500 font-bold bg-white border border-line rounded-2xl">لا توجد منتجات بعد. افحص كلمة أو متجراً، أو غيّر الفلتر.</div>';
   const shown = Math.min(globalOffset + products.length, globalTotal);
   const counter = document.getElementById('global-products-count');
   if (counter) counter.innerText = `${shown} من ${globalTotal} منتج · ${d.total_ads || 0} إعلان`;

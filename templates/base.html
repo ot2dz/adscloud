@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MetaAds Spy — منصة تجسس إعلانات فيسبوك</title>
+<title>AdsCloud — استخبارات السوق الجزائري</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
 <link rel="preload" href="{{ url_for('static', filename='fonts/ReadexPro-arabic.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}?v={{ asset_v }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/fonts.css') }}?v={{ asset_v }}">
@@ -13,6 +16,7 @@
 <body class="min-h-screen">
 {% include "partials/login.html" %}
 {% block content %}{% endblock %}
+<script src="{{ url_for('static', filename='js/ui.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/core.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/filters.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/ads.js') }}?v={{ asset_v }}"></script>
@@ -21,6 +25,7 @@
 <script src="{{ url_for('static', filename='js/categories.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/targets.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/winning.js') }}?v={{ asset_v }}"></script>
+<script src="{{ url_for('static', filename='js/saved.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/sales.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/stores.js') }}?v={{ asset_v }}"></script>
 <script src="{{ url_for('static', filename='js/pixels.js') }}?v={{ asset_v }}"></script>

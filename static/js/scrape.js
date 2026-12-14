@@ -62,8 +62,33 @@ let scrapeMode = 'targeted';
 let scrapePreset = 'all';
 const DATE_CHIPS = [
   ['all', 'كل الفترات'], ['today', 'اليوم'], ['yesterday', 'أمس'], ['last_7d', 'آخر 7 أيام'],
-  ['this_month', 'هذا الشهر'], ['day', 'يوم محدد'], ['custom', 'فترة مخصصة'],
+  ['last_30d', 'آخر 30 يوماً'], ['this_month', 'هذا الشهر'], ['day', 'يوم محدد'], ['custom', 'فترة مخصصة'],
 ];
+let _inspectTimer = null;
+let _inspectReq = 0;
+let _lastInspect = null;
+
+function relAgoAr(iso) {
+  if (!iso) return '';
+  const ms = Date.now() - new Date(iso).getTime();
+  if (isNaN(ms) || ms < 0) return '';
+  const mins = Math.floor(ms / 60000);
+  if (mins < 2) return 'الآن';
+  if (mins < 60) return `قبل ${mins} د`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `قبل ${hrs} ساعة`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'قبل يوم';
+  if (days === 2) return 'قبل يومين';
+  if (days <= 10) return `قبل ${days} أيام`;
+  return `قبل ${days} يوماً`;
+}
+
+function scrapeLines() {
+  const el = document.getElementById('q');
+  if (!el) return [];
+  return String(el.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
 const MARKET_ADS_PER_DAY = 3000;   // measured: Arabic launches per day (scanned)
 const SCAN_PER_SEC = 6;            // measured from one IP
 
@@ -92,6 +117,7 @@ function scrapeRange() {  // [min, max] as the server will resolve it ('' = no l
     case 'today': return [t, t];
     case 'yesterday': { const y = shiftDay(t, -1); return [y, y]; }
     case 'last_7d': return [shiftDay(t, -6), t];
+    case 'last_30d': return [shiftDay(t, -29), t];
     case 'this_month': return [t.slice(0, 8) + '01', t];
     case 'day': { const d = document.getElementById('scrape-day').value; return [d, d]; }
     case 'custom': {
@@ -105,13 +131,20 @@ function scrapeRange() {  // [min, max] as the server will resolve it ('' = no l
 
 function setScrapeMode(m) {
   scrapeMode = m;
-  const on = 'bg-white text-blue-700 shadow-sm', off = 'text-slate-600 hover:text-slate-900';
-  document.getElementById('mode-targeted').className = 'px-2.5 py-1.5 rounded-md transition ' + (m === 'targeted' ? on : off);
-  document.getElementById('mode-market').className = 'px-2.5 py-1.5 rounded-md transition ' + (m === 'market' ? on : off);
-  document.getElementById('targeted-box').classList.toggle('hidden', m !== 'targeted');
-  document.getElementById('market-box').classList.toggle('hidden', m !== 'market');
-  document.getElementById('adv-box').classList.toggle('hidden', m !== 'targeted');
-  if (m === 'market' && scrapePreset === 'all') scrapePreset = 'this_month';
+  const on = 'bg-white text-brand-ink shadow-sm border border-line', off = 'text-muted hover:text-ink';
+  const mt = document.getElementById('mode-targeted');
+  const mm = document.getElementById('mode-market');
+  if (mt) mt.className = 'px-3 py-1.5 rounded-lg transition ' + (m === 'targeted' ? on : off);
+  if (mm) mm.className = 'px-3 py-1.5 rounded-lg transition ' + (m === 'market' ? on : off);
+  const tb = document.getElementById('targeted-box');
+  const mb = document.getElementById('market-box');
+  const af = document.getElementById('auto-follow-wrap');
+  const cs = document.getElementById('country-select');
+  if (tb) tb.classList.toggle('hidden', m !== 'targeted');
+  if (mb) mb.classList.toggle('hidden', m !== 'market');
+  if (af) af.classList.toggle('hidden', m !== 'targeted');
+  if (cs) cs.classList.toggle('hidden', m !== 'targeted');
+  if (m === 'market' && scrapePreset === 'all') scrapePreset = 'last_7d';
   renderDateChips(); renderScrapeSummary();
 }
 
@@ -123,23 +156,58 @@ function renderDateChips() {
     ? [...DATE_CHIPS.filter(([k]) => k !== 'all'), ['all', 'كل التواريخ (حتى تنفد)']]
     : DATE_CHIPS;
   const sel = document.getElementById('date-chips');
-  sel.innerHTML = chips.map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
-  if (!chips.some(([k]) => k === scrapePreset)) scrapePreset = chips.length ? chips[0][0] : 'all';
-  sel.value = scrapePreset;
-  document.getElementById('date-day-row').classList.toggle('hidden', scrapePreset !== 'day');
-  document.getElementById('date-range-row').classList.toggle('hidden', scrapePreset !== 'custom');
+  if (sel) {
+    sel.innerHTML = chips.map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+    if (!chips.some(([k]) => k === scrapePreset)) scrapePreset = chips.length ? chips[0][0] : 'all';
+    sel.value = scrapePreset;
+  }
+  document.querySelectorAll('#date-quick-chips [data-preset]').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.preset === scrapePreset);
+  });
+  const dayRow = document.getElementById('date-day-row');
+  const rngRow = document.getElementById('date-range-row');
+  if (dayRow) dayRow.classList.toggle('hidden', scrapePreset !== 'day');
+  if (rngRow) rngRow.classList.toggle('hidden', scrapePreset !== 'custom');
   const t = todayDZ();
-  for (const id of ['scrape-day', 'scrape-custom-min', 'scrape-custom-max']) document.getElementById(id).max = t;
-  if (scrapePreset === 'day' && !document.getElementById('scrape-day').value) document.getElementById('scrape-day').value = shiftDay(t, -1);
+  for (const id of ['scrape-day', 'scrape-custom-min', 'scrape-custom-max']) {
+    const el = document.getElementById(id);
+    if (el) el.max = t;
+  }
+  const sd = document.getElementById('scrape-day');
+  if (scrapePreset === 'day' && sd && !sd.value) sd.value = shiftDay(t, -1);
 }
 
 function toggleScrapeSummary(force) {
   const box = document.getElementById('scrape-summary');
+  if (!box) return;
   const open = force === undefined ? box.classList.contains('hidden') : !!force;
   box.classList.toggle('hidden', !open);
   const btn = document.getElementById('summary-toggle');
-  if (btn) btn.className = 'w-8 h-8 shrink-0 rounded-lg border font-black text-xs ' +
-    (open ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-500 border-[#cfe0f5] hover:bg-[#eef6ff]');
+  if (btn) btn.className = 'btn-ghost !py-1.5 !px-2.5 text-xs ' +
+    (open ? '!bg-brand !text-white !border-brand' : '');
+}
+
+function onScrapeInput() {
+  _lastInspect = null;
+  renderScrapeSummary();
+  clearTimeout(_inspectTimer);
+  const lines = scrapeLines();
+  if (lines.length !== 1) return;
+  const raw = lines[0];
+  const det = detectScrapeInput(raw);
+  if (!det.kind || (det.kind === 'page' && !det.value)) return;
+  const reqId = ++_inspectReq;
+  _inspectTimer = setTimeout(async () => {
+    try {
+      const r = await fetch('/api/scrape/inspect?q=' + encodeURIComponent(raw));
+      if (!r.ok || reqId !== _inspectReq) return;
+      const d = await r.json();
+      if (d && d.ok && scrapeLines().length === 1 && scrapeLines()[0] === raw) {
+        _lastInspect = d;
+        renderScrapeSummary();
+      }
+    } catch (_e) {}
+  }, 260);
 }
 
 function toggleLiveDetails() {
@@ -167,59 +235,152 @@ function renderScrapeSummary() {
       (days > 62 ? '<br><span class="text-rose-700 font-bold">⚠️ الحد الأقصى 62 يوماً.</span>' : '');
     return;
   }
-  const { kind, value } = detectScrapeInput(document.getElementById('q').value);
+  const lines = scrapeLines();
   const KIND = {
-    keyword: ['🔤', 'كلمة مفتاحية', 'text-sky-700'], page: ['📄', 'صفحة فيسبوك', 'text-violet-700'],
-    domain: ['🏪', 'متجر', 'text-emerald-700'], link: ['🔗', 'رابط مكتبة إعلانات', 'text-amber-700'],
+    keyword: ['🔤', 'كلمة مفتاحية', 'text-blue'], page: ['🔗', 'صفحة فيسبوك', 'text-brand-ink'],
+    domain: ['🏪', 'متجر', 'text-green'], link: ['🔗', 'رابط مكتبة إعلانات', 'text-amber'],
   };
   const kEl = document.getElementById('q-kind');
-  if (!kind) { kEl.innerHTML = ''; box.innerHTML = 'اكتب ما تريد سحبه بالأعلى.'; return; }
+  if (!lines.length) { if (kEl) kEl.innerHTML = ''; if (box) box.innerHTML = 'اكتب ما تريد سحبه بالأعلى.'; return; }
+
+  // Multi-line batch preview
+  if (lines.length > 1) {
+    const counts = { keyword: 0, page: 0, domain: 0, link: 0, invalid: 0 };
+    for (const ln of lines) {
+      const d = detectScrapeInput(ln);
+      if (d.kind === 'page' && !d.value) counts.invalid++;
+      else if (d.kind) counts[d.kind]++;
+    }
+    const parts = [];
+    if (counts.keyword) parts.push(`🔤 ${counts.keyword} كلمة`);
+    if (counts.page) parts.push(`🔗 ${counts.page} صفحة`);
+    if (counts.domain) parts.push(`🏪 ${counts.domain} متجر`);
+    if (counts.link) parts.push(`🔗 ${counts.link} رابط مكتبة`);
+    if (counts.invalid) parts.push(`<span class="text-red">⚠️ ${counts.invalid} رابط صفحة بدون ID</span>`);
+    if (kEl) kEl.innerHTML = `<span class="text-brand-ink">📋 <b>${lines.length} أسطر</b> ستُضاف دفعة واحدة إلى الطابور:</span> ${parts.join(' · ')}`;
+    if (box) box.innerHTML = `🔎 سيُضاف <b>${lines.length - counts.invalid}</b> هدفاً إلى طابور السحب — ${when} · المتاجر فقط.`;
+    return;
+  }
+
+  const { kind, value } = detectScrapeInput(lines[0]);
+  if (!kind) { if (kEl) kEl.innerHTML = ''; if (box) box.innerHTML = 'اكتب ما تريد سحبه بالأعلى.'; return; }
   if (kind === 'page' && !value) {
-    kEl.innerHTML = '<span class="text-rose-700">⚠️ رابط الصفحة لا يحتوي رقمها (ID) — الصق رقم الصفحة أو رابط «كل إعلانات الصفحة» من مكتبة الإعلانات.</span>';
-    box.innerHTML = ''; return;
+    if (kEl) kEl.innerHTML = '<span class="text-red">⚠️ رابط الصفحة لا يحتوي رقمها (ID) — الصق رقم الصفحة أو رابط «كل إعلانات الصفحة» من مكتبة الإعلانات.</span>';
+    if (box) box.innerHTML = ''; return;
   }
   const [ic, name, cls] = KIND[kind];
-  kEl.innerHTML = `<span class="${cls}">✓ فهمتُها: ${ic} ${name} — <span dir="ltr" class="font-mono">${escT(value.length > 70 ? value.slice(0, 70) + '…' : value)}</span></span>`;
-  const what = { keyword: `الإعلانات التي تحتوي «${escT(value)}»${document.getElementById('exact').checked ? ' (عبارة حرفية)' : ''}`,
+  const ins = _lastInspect && _lastInspect.kind === kind && _lastInspect.value === value ? _lastInspect : null;
+  const labelText = (ins && ins.name) ? `${escT(ins.name)} <span dir="ltr" class="font-mono text-muted">(${escT(value)})</span>`
+    : `<span dir="ltr" class="font-mono">${escT(value.length > 70 ? value.slice(0, 70) + '…' : value)}</span>`;
+  const extras = [];
+  if (ins && ins.last_scraped) extras.push(`آخر سحب ${relAgoAr(ins.last_scraped)}`);
+  if (ins && ins.ads_count) extras.push(`${Number(ins.ads_count).toLocaleString('en-US')} إعلان محفوظ`);
+  if (ins && ins.followed) extras.push('<span class="text-green">متابَع تلقائياً ✓</span>');
+  if (kEl) kEl.innerHTML = `<span class="${cls}">${ic} ${name}: ${labelText}</span>${extras.length ? ` <span class="text-muted">— ${extras.join(' · ')}</span>` : ''}`;
+  const exactEl = document.getElementById('exact');
+  const what = { keyword: `الإعلانات التي تحتوي «${escT(value)}»${exactEl && exactEl.checked ? ' (عبارة حرفية)' : ''}`,
                  page: 'كل إعلانات هذه الصفحة', domain: `كل الإعلانات التي تذكر المتجر <span dir="ltr">${escT(value)}</span>`,
                  link: 'نتائج رابط مكتبة الإعلانات كما هو (بنفس اللغة والفلاتر)' }[kind];
-  box.innerHTML = `🔎 سيُسحب: ${what} — ${when} · المتاجر فقط` +
-    (kind === 'link' && a ? '<br><span class="text-slate-500">التاريخ المختار يُطبَّق إن لم يحدد الرابط تاريخه.</span>' : '');
+  if (box) box.innerHTML = `🔎 سيُسحب: ${what} — ${when} · المتاجر فقط` +
+    (kind === 'link' && a ? '<br><span class="text-muted">التاريخ المختار يُطبَّق إن لم يحدد الرابط تاريخه.</span>' : '');
 }
 
 async function startEngine() {
   const [a, b] = scrapeRange();
-  const body = { mode: scrapeMode === 'market' ? 'month_days' : 'targeted', date_preset: scrapePreset,
-                 start_date_min: scrapePreset === 'day' ? document.getElementById('scrape-day').value : document.getElementById('scrape-custom-min').value,
-                 start_date_max: document.getElementById('scrape-custom-max').value };
-  if (scrapeMode === 'market' && scrapePreset === 'all') {
-    if (!confirm('سحب كل إعلانات المتاجر العربية النشطة في الجزائر بلا تاريخ؟\nيبدأ من اليوم ويرجع يوماً بيوم حتى تنفد الإعلانات — قد يستغرق ساعات.\nيمكنك إيقافه في أي وقت، ويُكمل تلقائياً عند الانقطاع.')) return;
-    body.open_ended = true;
-  } else if (scrapeMode === 'market') {
-    if (!a) return alert('اختر يوماً أو فترة');
-    const days = Math.round((new Date(b) - new Date(a)) / 864e5) + 1;
-    if (!confirm(`سحب كل إعلانات المتاجر العربية في الجزائر لـ ${days} يوم (${a === b ? a : a + ' ← ' + b})؟\nيمكنك إيقافه في أي وقت، ويُكمل تلقائياً عند الانقطاع.`)) return;
-  } else {
-    const q = document.getElementById('q').value.trim();
-    if (!q) return alert('اكتب كلمة أو رابط صفحة أو دومين متجر أو رابط مكتبة إعلانات');
-    Object.assign(body, { query: q, country: document.getElementById('country-select').value,
-                          exact: document.getElementById('exact').checked });
+  const baseBody = {
+    mode: scrapeMode === 'market' ? 'month_days' : 'targeted',
+    date_preset: scrapePreset,
+    start_date_min: scrapePreset === 'day' ? (document.getElementById('scrape-day')?.value || '') : (document.getElementById('scrape-custom-min')?.value || ''),
+    start_date_max: document.getElementById('scrape-custom-max')?.value || '',
+  };
+  if (scrapeMode === 'market') {
+    const body = { ...baseBody };
+    if (scrapePreset === 'all') {
+      if (!confirm('سحب كل إعلانات المتاجر العربية النشطة في الجزائر بلا تاريخ؟\nيبدأ من اليوم ويرجع يوماً بيوم حتى تنفد الإعلانات — قد يستغرق ساعات.\nيمكنك إيقافه في أي وقت، ويُكمل تلقائياً عند الانقطاع.')) return;
+      body.open_ended = true;
+    } else {
+      if (!a) return alert('اختر يوماً أو فترة');
+      const days = Math.round((new Date(b) - new Date(a)) / 864e5) + 1;
+      if (!confirm(`سحب كل إعلانات المتاجر العربية في الجزائر لـ ${days} يوم (${a === b ? a : a + ' ← ' + b})؟\nيمكنك إيقافه في أي وقت، ويُكمل تلقائياً عند الانقطاع.`)) return;
+    }
+    const r = await fetch('/api/start', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!d.ok) return alert('⚠️ ' + (d.error || 'تعذّر بدء السحب'));
+    const note = document.getElementById('live-status-note');
+    if (note) note.innerText = d.queued ? '🕒 سحب السوق في قائمة الانتظار.' : `🌍 بدأ سحب السوق يوماً بيوم (${d.date_label || ''}).`;
+    const box = document.getElementById('live-progress-box');
+    if (box) box.classList.remove('hidden');
+    loadJobs();
+    return;
   }
-  const r = await fetch('/api/start', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
-  const d = await r.json();
-  if (!d.ok) return alert('⚠️ ' + (d.error || 'تعذّر بدء السحب'));
-  // Show the same launch-date window in the ads view.
-  if (d.start_date_min) {
-    document.getElementById('start-date-min').value = d.start_date_min;
-    document.getElementById('start-date-max').value = d.start_date_max || '';
-    loadAds();
+
+  const lines = scrapeLines();
+  if (!lines.length) return alert('اكتب كلمة أو رابط صفحة أو دومين متجر أو رابط مكتبة إعلانات');
+  const country = document.getElementById('country-select')?.value || 'DZ';
+  const exact = !!document.getElementById('exact')?.checked;
+  const autoFollow = !!document.getElementById('scrape-auto-follow')?.checked;
+  const followInterval = parseFloat(document.getElementById('scrape-follow-interval')?.value || '12') || 12;
+
+  const btn = document.getElementById('btn-start');
+  if (btn) btn.disabled = true;
+  let started = 0, followed = 0;
+  const failedLines = [], errors = [];
+  let lastResp = null;
+
+  try {
+    for (const raw of lines) {
+      const body = { ...baseBody, query: raw, country, exact };
+      const r = await fetch('/api/start', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({ ok: false, error: 'خطأ اتصال' }));
+      if (!d.ok) {
+        failedLines.push(raw);
+        errors.push(`${raw}: ${d.error || 'تعذّر البدء'}`);
+        continue;
+      }
+      started++;
+      lastResp = d;
+      if (autoFollow) {
+        const typ = d.kind === 'link' ? 'custom_url' : d.kind;
+        const val = d.value || raw;
+        const tr = await fetch('/api/targets', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ type: typ, target_value: val, country, interval_hours: followInterval, skip_initial_scan: true })
+        });
+        const td = await tr.json().catch(() => ({}));
+        if (td.ok) followed++;
+      }
+    }
+  } finally {
+    if (btn) btn.disabled = false;
   }
-  document.getElementById('live-status-note').innerText = d.preempts
-    ? '⏸ سيُوقَف سحب السوق مؤقتاً ويبدأ سحبك خلال ثوانٍ — بعده يُكمل السوق من حيث توقف.'
-    : d.queued
-    ? '🕒 السحب في قائمة الانتظار — سيبدأ تلقائياً بعد انتهاء السحب الحالي.'
-    : (scrapeMode === 'market' ? `🌍 بدأ سحب السوق يوماً بيوم (${d.date_label || ''}).` : '▶ بدأ السحب.');
+
+  const qEl = document.getElementById('q');
+  if (qEl && started > 0) {
+    qEl.value = failedLines.join('\n');
+    onScrapeInput();
+  }
+  const note = document.getElementById('live-status-note');
+  const box = document.getElementById('live-progress-box');
+  if (started > 0 && note) {
+    note.classList.remove('text-rose-700', 'text-red');
+    if (lines.length > 1) {
+      note.innerText = `✅ أُضيف ${started} من ${lines.length} إلى الطابور` +
+        (followed ? ` · وتُوبع ${followed} تلقائياً.` : '.') +
+        (failedLines.length ? ` (فشل ${failedLines.length})` : '');
+    } else if (lastResp) {
+      note.innerText = (lastResp.preempts
+        ? '⏸ سيُوقَف سحب السوق مؤقتاً ويبدأ سحبك خلال ثوانٍ.'
+        : lastResp.queued
+        ? '🕒 السحب في قائمة الانتظار — سيبدأ تلقائياً بعد انتهاء السحب الحالي.'
+        : '▶ بدأ السحب.') + (followed ? ' · أُضيف للمتابعة التلقائية ✓' : '');
+    }
+    if (box) box.classList.remove('hidden');
+  }
+  if (errors.length && started === 0) {
+    alert('⚠️ ' + errors.slice(0, 5).join('\n'));
+  }
   loadJobs();
+  if (followed && typeof loadJobsFollow === 'function') loadJobsFollow();
 }
 document.addEventListener('DOMContentLoaded', () => setScrapeMode('targeted'));
 
@@ -477,10 +638,15 @@ function onStreamMessage(e) {
 };
 
 function setState(run) {
-  document.getElementById('engine-state').innerText = run ? 'يعمل الآن…' : 'متوقف';
-  document.getElementById('engine-state').className = 'text-xs px-3 py-1 rounded-full font-bold ' +
-    (run ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-slate-100 text-slate-600 border border-slate-200');
-  document.getElementById('btn-start').disabled = run;
+  const st = document.getElementById('engine-state');
+  if (st) {
+    st.innerText = run ? 'يعمل الآن…' : 'متوقف';
+    st.className = 'text-[11px] px-3 py-1 rounded-full font-bold border shrink-0 ' +
+      (run ? 'bg-green-soft text-green border-green/30' : 'bg-soft text-muted border-line');
+  }
+  const btn = document.getElementById('btn-start');
+  // Keep Start enabled so admin can always enqueue more items into the queue.
+  if (btn) btn.disabled = false;
 }
 
 // The tablet check worker runs beside the scrapes: a small badge, not the bar.

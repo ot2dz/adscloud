@@ -10,7 +10,23 @@ try { groupMode = localStorage.getItem('adsGroupMode') !== '0'; } catch (_e) {}
 function setGroupMode(on) {
   groupMode = !!on;
   try { localStorage.setItem('adsGroupMode', groupMode ? '1' : '0'); } catch (_e) {}
+  syncViewModeButtons();
   loadAds();
+}
+
+function syncViewModeButtons() {
+  const cBtn = document.getElementById('view-mode-cards');
+  const rBtn = document.getElementById('view-mode-raw');
+  const chk = document.getElementById('group-toggle');
+  if (cBtn) cBtn.classList.toggle('on', groupMode);
+  if (rBtn) rBtn.classList.toggle('on', !groupMode);
+  if (chk) chk.checked = groupMode;
+  const grid = document.getElementById('ads');
+  if (grid) {
+    grid.className = groupMode
+      ? 'grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4'
+      : 'grid sm:grid-cols-2 xl:grid-cols-3 gap-4';
+  }
 }
 
 function adsPageCount() { return Math.max(1, Math.ceil(adsTotal / adsPageSize)); }
@@ -207,7 +223,9 @@ async function loadAds(opts = {}) {
 
   if (currentTargetFilter) {
     if (currentTargetFilter.id) url += `&target_id=${currentTargetFilter.id}`;
-    if (currentTargetFilter.type === 'page') {
+    if (currentTargetFilter.type === 'job') {
+      url += `&found_job_id=${encodeURIComponent(currentTargetFilter.value)}`;
+    } else if (currentTargetFilter.type === 'page') {
       url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}`;
     } else if (currentTargetFilter.type === 'advertiser') {
       url += `&page_id=${encodeURIComponent(currentTargetFilter.value)}&store_domain=${encodeURIComponent(currentTargetFilter.domain)}`;
@@ -257,10 +275,10 @@ async function loadAds(opts = {}) {
     return loadAds({ keepPage: true, scroll: opts.scroll });
   }
   ads = d.ads;
+  syncViewModeButtons();
   renderAds();
   renderAdsPager();
-  document.getElementById('group-toggle').checked = groupMode;
-  document.getElementById('ads-total-label').innerText = groupMode ? 'عدد المنتجات المعروضة:' : 'عدد الإعلانات المعروضة:';
+  document.getElementById('ads-total-label').innerText = groupMode ? 'المنتجات:' : 'الإعلانات:';
   document.getElementById('ads-total-sub').innerText = groupMode && d.total_ads != null ? `(من ${d.total_ads} إعلان)` : '';
   document.getElementById('ads-total').innerText = adsTotal;
   if (opts.scroll) document.getElementById('ads-total').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -275,11 +293,12 @@ function copyAdText(txt) {
 function renderAds() {
   const el = document.getElementById('ads');
   if (!ads.length) {
-    el.innerHTML = '<div class="col-span-full py-16 text-center text-slate-500 font-bold bg-white border border-[#cfe0f5] rounded-2xl">لا توجد إعلانات مطابقة للفلاتر المحددة.</div>';
+    el.innerHTML = '<div class="col-span-full py-16 text-center text-muted font-bold bg-white border border-line rounded-2xl">لا توجد منتجات أو إعلانات مطابقة للفلاتر المحددة.</div>';
     return;
   }
   ads.forEach(a => { adCache[String(a.ad_id)] = a; });
-  el.innerHTML = ads.map(a => adCardHtml(a)).join('');
+  el.innerHTML = ads.map(a => (groupMode ? productCardHtml(a) : adCardHtml(a))).join('');
+  if (typeof window.drawSparks === 'function') window.drawSparks(el);
 }
 
 // Total active ads of the advertiser's page / store domain on Meta (not only
@@ -419,100 +438,559 @@ function copyAdGoogleQuery(adId) {
   navigator.clipboard.writeText(q).then(() => alert('تم نسخ استعلام البحث:\n' + q)).catch(() => alert(q));
 }
 
+let _adModalReqId = 0;
+
+function switchAdModalTab(tabName) {
+  const modal = document.getElementById('ad-modal');
+  if (!modal) return;
+  modal.querySelectorAll('.pmodal-tabs button[data-pm-tab]').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.pmTab === tabName);
+  });
+  modal.querySelectorAll('.pmodal-pane[data-pm-pane]').forEach(pane => {
+    pane.classList.toggle('on', pane.dataset.pmPane === tabName);
+  });
+  if (tabName === 'nums' && window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+    window.AdsUI.drawSparks(modal);
+  }
+}
+
+function recalcModalProfit() {
+  const sellEl = document.getElementById('pm-sell');
+  const buyEl = document.getElementById('pm-buy');
+  const adEl = document.getElementById('pm-ad');
+  const outEl = document.getElementById('pm-profit');
+  const wrapEl = document.getElementById('pm-profit-wrap');
+  if (!sellEl || !buyEl || !adEl || !outEl) return;
+  const sell = Number(sellEl.value || 0);
+  const buy = Number(buyEl.value || 0);
+  const adCost = Number(adEl.value || 0);
+  if (!sell || sell <= 0) {
+    outEl.textContent = 'غير معروف';
+    if (wrapEl) wrapEl.classList.remove('neg');
+    return;
+  }
+  const delivery = 600;
+  const net = Math.round(sell - buy - adCost - delivery);
+  outEl.textContent = (net >= 0 ? '~' : '') + net.toLocaleString('en-US') + ' دج';
+  if (wrapEl) wrapEl.classList.toggle('neg', net < 0);
+}
+
+function scrapeStoreFromModal(btn) {
+  const target = (btn && btn.dataset && btn.dataset.target) ? btn.dataset.target.trim() : '';
+  if (!target) return;
+  closeAdModal();
+  if (typeof showTab === 'function') showTab('jobs');
+  if (typeof setScrapeMode === 'function') setScrapeMode('targeted');
+  const qEl = document.getElementById('q');
+  if (qEl) {
+    qEl.value = target;
+    qEl.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  if (typeof startEngine === 'function') {
+    startEngine();
+  }
+}
+
+async function followStoreFromModal(btn) {
+  if (!btn || !btn.dataset) return;
+  const pid = (btn.dataset.page || '').trim();
+  const dom = (btn.dataset.domain || '').trim();
+  const name = (btn.dataset.name || '').trim();
+  btn.disabled = true;
+  try {
+    if (pid && typeof trackPage === 'function') {
+      await trackPage(pid, name);
+    } else if (dom && typeof trackDomain === 'function') {
+      await trackDomain(dom);
+    }
+    btn.textContent = '✓ تمت إضافته للمتابعة';
+  } catch (_) {
+    btn.disabled = false;
+  }
+}
+
+function analyzeProductWithAI(btn) {
+  const dom = (btn && btn.dataset && btn.dataset.domain) ? btn.dataset.domain.trim() : '';
+  if (!dom) {
+    alert('هذا الإعلان لا يملك دومين متجر محفوظ لتحليله بالذكاء الاصطناعي.');
+    return;
+  }
+  closeAdModal();
+  if (typeof analyzeStore === 'function') {
+    analyzeStore(dom);
+  }
+}
+
+function _modalOpportunityRating(a, stateCode, days, activeAds, storesCount) {
+  const h = a && a.hunter ? Number(a.hunter.score || 0) : 0;
+  if (h >= 80) return 5;
+  if (h >= 62) return 4;
+  if (h >= 42) return 3;
+  if (h >= 22) return 2;
+  if (stateCode === 'scaling' || stateCode === 'winner') return activeAds >= 5 || storesCount >= 3 ? 5 : 4;
+  if (stateCode === 'passed' || stateCode === 'comeback') return 4;
+  if (stateCode === 'paused' || stateCode === 'steady' || stateCode === 'testing') return days >= 10 ? 3 : 2;
+  return 1;
+}
+
+function _modalVerdictCopy(tone, stateCode, days, activeAds, storesCount) {
+  if (tone === 'g') {
+    const sub = storesCount >= 6
+      ? 'الطلب حقيقي وقوي، لكن المنافسة بدات تزيد — ادخل بسرعة بزاوية مختلفة.'
+      : 'الطلب حقيقي ومازال يكبر، والسوق مازال ما تشبعش. فرصة مليحة للدخول.';
+    return {
+      emoji: '✅',
+      title: stateCode === 'scaling' ? 'يستاهل التجربة — بسرعة' : 'منتج رابح ومؤكد',
+      desc: sub,
+    };
+  }
+  if (tone === 'b') {
+    return {
+      emoji: '🔁',
+      title: stateCode === 'comeback' ? 'رجع للسوق — موسمي غالباً' : 'كان يربح وتوقف مؤقتاً',
+      desc: stateCode === 'comeback'
+        ? 'المنتج توقف ثم رجع بإعلانات جديدة — إشارة قوية لعودة الطلب.'
+        : 'حقق نتائج سابقاً وتوقف مؤقتاً (ربما نفاد مخزون) — راقب عودته.',
+    };
+  }
+  if (tone === 'r') {
+    return {
+      emoji: '⛔',
+      title: stateCode === 'failed' ? 'تجنّبو — فشل في التجربة' : 'لا تدخل الآن — متوقف',
+      desc: `الإعلانات توقفت${days ? ' بعد ' + days + ' يوم' : ''} بدون تجديد — غالباً ما خرجش مع المنافسين.`,
+    };
+  }
+  return {
+    emoji: '⏳',
+    title: stateCode === 'fading' ? 'راهو يضعف — حذاري' : 'بكري باش نحكمو عليه',
+    desc: stateCode === 'fading'
+      ? 'عدد الإعلانات النشطة ينقص تدريجياً — تأكد قبل ما تدخل.'
+      : `مازال في مرحلة التست أو مستقر (${activeAds} إعلان، ${days} يوم) — احفظو وتابعو أيام قليلة.`,
+  };
+}
+
+function _modalChecksHtml(a, stateCode, days, activeAds, totalAds, storesCount, delta14d, newSellers7d) {
+  const items = [];
+  if (storesCount > 1) {
+    items.push({ ok: true, html: `<b>${storesCount} متاجر</b> يبيعوه في نفس الوقت` });
+  } else {
+    items.push({ ok: activeAds >= 3, html: `<b>متجر واحد</b> يبيعو حالياً (${activeAds >= 3 ? 'فرصة مبكرة' : 'بداية اختبار'})` });
+  }
+  items.push({
+    ok: days >= 14,
+    html: days >= 14
+      ? `أقدم إعلان يخدم منذ <b>${days} يوم</b>`
+      : `عمر الإعلان <b>${days} يوم</b> فقط (مزال جديد)`,
+  });
+  if (delta14d != null && delta14d !== 0) {
+    items.push({
+      ok: delta14d > 0,
+      html: delta14d > 0
+        ? `الإعلانات زادت بـ <b>+${delta14d}</b> في آخر 14 يوم`
+        : `الإعلانات نقصت بـ <b>${delta14d}</b> في آخر 14 يوم`,
+    });
+  } else {
+    items.push({
+      ok: activeAds >= 2,
+      html: `<b>${activeAds}</b> إعلان نشط من أصل <b>${totalAds}</b>`,
+    });
+  }
+  if (newSellers7d && newSellers7d > 0) {
+    items.push({ ok: false, html: `<b>${newSellers7d}</b> متجر جديد دخل <b>هذا الأسبوع</b>` });
+  } else if (a.price_dzd) {
+    items.push({ ok: true, html: `سعر البيع معروف: <b>${Number(a.price_dzd).toLocaleString('en-US')} دج</b>` });
+  } else {
+    items.push({ ok: false, html: 'سعر البيع <b>غير معروف</b> — تحقق من صفحة المتجر' });
+  }
+  return items.map(it => `<div class="pmodal-check"><span>${it.ok ? '✅' : '⚠️'}</span><span>${it.html}</span></div>`).join('');
+}
+
+function _modalSellersHtml(sellers) {
+  if (!sellers || !sellers.length) {
+    return '<div class="text-xs text-muted py-4 text-center">لا توجد بيانات متاجر لهذا المنتج.</div>';
+  }
+  return sellers.map((s, idx) => {
+    const color = PCARD_STORE_COLORS[idx % PCARD_STORE_COLORS.length];
+    const label = s.store_domain || s.page_name || 'متجر';
+    const initial = label.replace(/^www\./, '').charAt(0).toUpperCase() || 'M';
+    const subParts = [];
+    if (s.is_first) subParts.push('أول من بدأ');
+    if (s.max_days) subParts.push(`منذ ${s.max_days} يوم`);
+    else if (s.first_launch) subParts.push(s.first_launch);
+    const priceStr = s.price_dzd ? `${Number(s.price_dzd).toLocaleString('en-US')} دج` : 'سعر غير معروف';
+    const vBadge = (window.AdsUI && window.AdsUI.verdictBadge) ? window.AdsUI.verdictBadge(s.stage || 'testing') : '';
+    return `<div class="pmodal-seller">
+      <div class="lg" style="background:${color}">${escT(initial)}</div>
+      <div class="min-w-0">
+        <b class="text-sm text-ink truncate block">${escT(label)}</b>
+        <small>${escT(subParts.join(' · ') || 'متجر نشط')}</small>
+      </div>
+      <div class="r">
+        <b class="num">${escT(priceStr)}</b>
+        <span class="num">${Number(s.ads_count || 1)} إعلان${s.active_ads ? ` (${s.active_ads} نشط)` : ''}</span>
+      </div>
+      ${vBadge}
+    </div>`;
+  }).join('');
+}
+
 function openAdDetails(adId) {
   pauseCardVideos();
   const a = adCache[String(adId)];
   if (!a) return;
+  const reqId = ++_adModalReqId;
   const box = document.getElementById('ad-modal-body');
-  const title = document.getElementById('ad-modal-title');
+  if (!box) return;
+
   const g = a.group || null;
   const h = a.hunter || null;
-  title.textContent = a.page_name || 'تفاصيل الإعلان';
   lastAdBody = a.body || '';
 
-  // Same-origin proxy: signed fbcdn URLs are blocked cross-origin by some
-  // browsers (and expire), so the server streams the bytes for us.
-  // Starts with the light SD copy; one click switches to HD.
+  const stateCode = inferProductStateCode(a);
+  const vInfo = (window.AdsUI && window.AdsUI.verdictInfo) ? window.AdsUI.verdictInfo(stateCode) : { tone: 'a', label: 'تحت التجربة' };
+  const badgeHtml = (window.AdsUI && window.AdsUI.verdictBadge) ? window.AdsUI.verdictBadge(stateCode) : '';
+  const days = Math.max(a.days_active || 1, g ? (g.max_days || 0) : 0);
+  const activeAds = g ? Number(g.active || 0) : (a.is_active ? 1 : 0);
+  const totalAds = g ? Number(g.count || 1) : 1;
+  const storesCount = Math.max(Number(a.stores_count || 0), a.store_domain ? 1 : 1);
+  const title = productTitleFromAd(a);
+  const niche = (Array.isArray(a.niches) && a.niches.length) ? (a.niches[0].name || a.niches[0].slug || '') : '';
+  const firstLaunch = (g && g.first_launch) ? String(g.first_launch).slice(0, 10) : (a.start_date ? String(a.start_date).slice(0, 10) : '');
+  const rating = _modalOpportunityRating(a, stateCode, days, activeAds, storesCount);
+  const vCopy = _modalVerdictCopy(vInfo.tone, stateCode, days, activeAds, storesCount);
+  const meterHtml = [1, 2, 3, 4, 5].map(i => `<i class="${i <= rating ? 'f' : ''}"></i>`).join('');
+
+  // Media for phone preview
   const sd = proxiedVideo(a.video_sd_url), hd = proxiedVideo(a.video_url);
   const video = sd || hd;
   const img = safeUrl(a.preview_image_url);
-  const media = video
-    ? `<video id="ad-modal-video" src="${video}" controls preload="metadata" playsinline class="w-full max-h-[62vh] rounded-xl bg-black"></video>
-       <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 mt-1">
-         <span>إن لم يعمل التشغيل، استخدم زر «فتح في مكتبة الإعلانات».</span>
-         ${sd && hd && sd !== hd ? `<button type="button" data-sd="${sd}" data-hd="${hd}" data-q="sd" onclick="switchModalQuality(this)"
-           class="shrink-0 px-2.5 py-1 rounded-lg border border-[#cfe0f5] text-[#174ea6] font-bold hover:bg-[#eef6ff]">🎞️ جودة عالية (HD)</button>` : ''}
-       </div>`
+  const phoneMedia = video
+    ? `<video id="ad-modal-video" src="${video}" controls preload="metadata" playsinline></video>`
     : (img
-        ? `<img src="${img}" alt="صورة الإعلان" class="w-full max-h-[62vh] object-contain rounded-xl bg-slate-100">`
-        : `<div class="w-full h-56 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 font-bold">لا توجد وسائط</div>`);
+        ? `<img src="${img}" alt="صورة الإعلان">`
+        : `<div class="text-slate-400 text-xs font-bold py-12">لا توجد وسائط</div>`);
 
-  const kws = [...new Set(((g && g.keywords) || a.keywords || []).filter(Boolean))];
-  const kwGroups = keywordGroups(kws);
-  const pageLink = a.page_id
-    ? `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&is_targeted_country=false&media_type=all&search_type=page&sort_data[mode]=total_impressions&sort_data[direction]=desc&view_all_page_id=${encodeURIComponent(a.page_id)}`
-    : '';
+  const pageInitial = (a.page_name || a.store_domain || 'A').replace(/^www\./, '').charAt(0).toUpperCase() || 'A';
+  const shortPhoneBody = (a.body || '').replace(/\s+/g, ' ').trim().slice(0, 115);
+  const adFbUrl = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(a.ad_id || '')}`;
+  const storeUrl = safeUrl(a.link_url);
+  const downloadHref = hd || sd || img;
 
-  const rows = [];
-  const row = (label, value, cls = '') => `<div class="flex justify-between gap-3"><span class="text-slate-500">${label}</span><b class="${cls}">${value}</b></div>`;
-  if (a.page_name) rows.push(row('المعلن', escT(a.page_name), 'text-[#102a56]'));
-  if (a.page_id) rows.push(row('Page ID', escT(a.page_id), 'font-mono'));
-  if (a.store_domain) rows.push(row('المتجر', escT(a.store_domain), 'font-mono text-blue-700'));
-  if (a.platform) rows.push(row('المنصة', escT(a.platform)));
-  if (a.first_seen) rows.push(row('أول سحب', escT(dzDateTime(a.first_seen)), 'font-mono'));
-  if (a.first_seen || a.found_via) rows.push(row('المصدر', escT(foundViaInfo(a.found_via)[1] + ' ' + foundViaInfo(a.found_via)[0])));
-  if (a.collected_at) rows.push(row('آخر تحديث', escT(dzDateTime(a.collected_at)), 'font-mono'));
-  if (a.start_date) rows.push(row('تاريخ الإطلاق', escT(a.start_date), 'font-mono'));
-  if (a.days_active != null) rows.push(row('الأيام النشطة', a.days_active, 'num'));
-  rows.push(row('الحالة', a.is_active ? 'نشط' : `توقف بعد ${a.days_active || 1} يوم`, a.is_active ? 'text-emerald-700' : 'text-rose-700'));
-  if (!a.is_active && a.stopped_at) rows.push(row('آخر يوم شوهد نشطاً', escT(String(a.stopped_at).slice(0, 10)), 'font-mono'));
-  if (a.status_checked_at) rows.push(row('آخر فحص للحالة', escT(String(a.status_checked_at).slice(0, 10)), 'font-mono'));
-  if ((a.publisher_platforms || []).length) rows.push(row('المنصات', escT((a.publisher_platforms || []).join(', '))));
-  if (a.cta_text) rows.push(row('CTA', escT(a.cta_text)));
-  if (a.collation_count) rows.push(row('عدد النسخ', a.collation_count, 'num'));
-  if (g) {
-    rows.push(row('ضمن مجموعة', `${g.count} إعلان (${g.active} نشط)`, 'num'));
-    if (g.first_launch) rows.push(row('أول إطلاق للمنتج', escT(String(g.first_launch).slice(0, 10)), 'font-mono'));
-    if (g.last_launch) rows.push(row('آخر إطلاق للمنتج', escT(String(g.last_launch).slice(0, 10)), 'font-mono'));
-    if (g.texts) rows.push(row('نصوص مختلفة', g.texts, 'num'));
-  }
-  if (h) {
-    const _hl = h.label === 'strong' ? '\u0645\u0631\u0634\u062d \u0642\u0648\u064a' : (h.label === 'medium' ? '\u0645\u062a\u0648\u0633\u0637' : '\u0636\u0639\u064a\u0641');
-    const _hc = h.label === 'strong' ? 'text-emerald-700' : (h.label === 'medium' ? 'text-amber-600' : 'text-rose-600');
-    rows.push(row('\u0642\u0648\u0629 \u0627\u0644\u0645\u0646\u062a\u062c', h.score + '/100 \u2014 ' + _hl, _hc));
-  }
-  if (a.page_total_ads != null) rows.push(row('إجمالي إعلانات الصفحة', a.page_total_ads, 'num'));
-  if (a.domain_total_ads != null) rows.push(row('إجمالي إعلانات المتجر', a.domain_total_ads, 'num'));
+  // Profit calculator defaults from product_prices
+  const knownPrice = a.price_dzd ? Number(a.price_dzd) : 0;
+  const estBuy = knownPrice ? Math.round(knownPrice * 0.33 / 50) * 50 : 0;
+  const estAd = knownPrice ? Math.round(knownPrice * 0.18 / 50) * 50 : 0;
+  const estProfit = knownPrice ? Math.round(knownPrice - estBuy - estAd - 600) : null;
+
+  // Initial entry window estimate (refined when /detail loads)
+  const initWinPct = storesCount <= 2 ? 20 : (storesCount <= 5 ? 42 : (storesCount <= 9 ? 70 : 90));
+  const sparkColor = PCARD_TONE_COLOR[vInfo.tone] || '#ee6b2d';
+  const initSparkPts = Array.isArray(a.spark) && a.spark.length >= 2 ? a.spark : [activeAds, activeAds];
+  const copies = Number(a.collation_count || 1);
+
+  // Admin quick actions (scrape store now / auto-follow)
+  const adminTarget = a.store_domain || a.page_id || '';
+  const adminBarHtml = (typeof isAdmin === 'function' && isAdmin() && adminTarget) ? `
+    <div class="pmodal-admin-bar">
+      <span class="text-[11px] font-bold text-muted">أدوات المدير:</span>
+      <button type="button" class="pmodal-admin-btn" data-target="${escT(adminTarget)}" onclick="scrapeStoreFromModal(this)">📥 اسحب هذا المتجر الآن</button>
+      <button type="button" class="pmodal-admin-btn" data-page="${escT(a.page_id || '')}" data-domain="${escT(a.store_domain || '')}" data-name="${escT(a.page_name || '')}" onclick="followStoreFromModal(this)">👁️ تابعه تلقائياً</button>
+    </div>` : '';
+
+  const initSeller = [{
+    store_domain: a.store_domain || '',
+    page_id: a.page_id || '',
+    page_name: a.page_name || a.store_domain || 'متجر',
+    ads_count: totalAds,
+    active_ads: activeAds,
+    first_launch: firstLaunch,
+    max_days: days,
+    price_dzd: knownPrice || null,
+    stage: stateCode,
+    is_first: false,
+  }];
+
+  const platformsText = (a.publisher_platforms || []).length ? (a.publisher_platforms || []).join(' + ') : 'فيسبوك';
+  const foundViaPair = foundViaInfo(a.found_via);
 
   box.innerHTML = `
-    ${h ? '<div class="mb-2 flex flex-wrap gap-2 items-center"><span class="text-xs font-black px-3 py-1 rounded-full ' + (h.label === 'strong' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : (h.label === 'medium' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-rose-50 text-rose-700 border border-rose-200')) + '">\u0642\u0648\u0629 \u0627\u0644\u0645\u0646\u062a\u062c: ' + h.score + '/100</span>' + (h.confirmed ? '<span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">\u0645\u0624\u0643\u062f \u0628\u0643\u0644\u0645\u062a\u064a\u0646+</span>' : '') + '</div>' : ''}
-    ${media}
-    <div class="flex flex-wrap gap-2">
-      <button data-id="${escT(a.ad_id)}" onclick="searchAdOnGoogle(this.dataset.id)" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" title="site:facebook.com &quot;نص الإعلان&quot; &quot;اسم الصفحة&quot;">🔎 ابحث عن المنشور في جوجل</button>
-      <button data-id="${escT(a.ad_id)}" onclick="searchAdOnBing(this.dataset.id)" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">🅱️ Bing</button>
-      <button data-id="${escT(a.ad_id)}" onclick="copyAdGoogleQuery(this.dataset.id)" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-slate-700 text-xs font-bold hover:bg-slate-50">📋 نسخ الاستعلام</button>
-      <a href="https://www.facebook.com/ads/library/?id=${encodeURIComponent(a.ad_id)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700">🕵️ فتح في مكتبة الإعلانات</a>
-      ${a.link_url ? `<a href="${safeUrl(a.link_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">🔗 فتح المتجر/الرابط</a>` : ''}
-      ${pageLink ? `<a href="${pageLink}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-[#174ea6] text-xs font-bold hover:bg-[#eef6ff]">📄 إعلانات الصفحة</a>` : ''}
-      <button onclick="copyAdText(lastAdBody)" class="px-3 py-2 rounded-xl bg-white border border-[#cfe0f5] text-slate-700 text-xs font-bold hover:bg-slate-50">📋 نسخ النص</button>
+    <!-- Phone preview side -->
+    <div class="pmodal-phone-side">
+      <div class="pmodal-phone">
+        <div class="ph-head">
+          <div class="lg">${escT(pageInitial)}</div>
+          <div class="min-w-0">
+            <b class="text-xs text-ink block truncate">${escT(a.page_name || a.store_domain || 'صفحة إعلانية')}</b>
+            <small>ممول · 🇩🇿</small>
+          </div>
+          <span class="ms-auto text-muted text-sm">⋯</span>
+        </div>
+        ${shortPhoneBody ? `<div class="ph-text">${escT(shortPhoneBody)}${(a.body || '').length > 115 ? '…' : ''}</div>` : ''}
+        <div class="ph-media">${phoneMedia}</div>
+        <div class="ph-cta">
+          <div class="min-w-0">
+            <div class="text-[11px] text-muted truncate" dir="ltr" style="text-align:right">${escT(a.store_domain || 'facebook.com')}</div>
+            <div class="text-xs font-bold text-ink truncate">${escT(title)}</div>
+          </div>
+          <span class="ph-cta-btn">${escT(a.cta_text || 'اطلب الآن')}</span>
+        </div>
+      </div>
+
+      <div class="ph-tools">
+        ${downloadHref ? `<a href="${downloadHref}" download target="_blank" rel="noopener">⬇️ تحميل ${video ? 'الفيديو' : 'الصورة'}</a>` : ''}
+        ${sd && hd && sd !== hd ? `<button type="button" data-sd="${sd}" data-hd="${hd}" data-q="sd" onclick="switchModalQuality(this)">🎞️ جودة عالية (HD)</button>` : ''}
+        ${winStarHtml(a, '')}
+        <a href="${adFbUrl}" target="_blank" rel="noopener">↗ مكتبة Meta</a>
+        ${storeUrl ? `<a href="${storeUrl}" target="_blank" rel="noopener">🔗 المتجر</a>` : ''}
+      </div>
     </div>
-    <div class="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2">
-      <span class="font-bold text-slate-500">استعلام البحث (يُفتح في متصفحك):</span>
-      <div class="font-mono break-all mt-0.5" dir="auto">${escT(adGoogleQuery(a))}</div>
-    </div>
-    ${g && g.count > 1 ? `<button data-key="${escT(g.key)}" data-title="${escT((a.page_name || '') + ' — ' + g.count + ' إعلان لنفس المنتج')}"
-        onclick="closeAdModal(); openGroupModal(this.dataset.key, this.dataset.title)"
-        class="w-full py-2 rounded-xl ${(groupTone(g.count) || {}).badge || 'bg-blue-600'} hover:opacity-90 text-white font-bold text-xs">👁️ عرض كل الـ ${g.count} إعلان لهذا المنتج</button>` : ''}
-    ${kwGroups.length ? `<div class="flex flex-wrap gap-1.5">${kwGroups.map(x => keywordChipHtml(x.label, { label: x.label, variants: x.variants })).join('')}</div>` : ''}
-    ${adNicheChips(a).replace('mb-2.5', '')}
-    ${entityBadges(escAd(a)).replace('mb-2.5', '')}
-    <div class="grid sm:grid-cols-2 gap-2 text-xs text-slate-700 bg-[#f8fbff] border border-[#cfe0f5] rounded-xl p-3">${rows.join('')}</div>
-    <div>
-      <div class="text-xs font-bold text-slate-500 mb-1">نص الإعلان</div>
-      <div class="text-sm text-slate-800 whitespace-pre-line leading-relaxed max-h-64 overflow-auto bg-slate-50 border border-slate-200 rounded-xl p-3">${escT(a.body || '—')}</div>
+
+    <!-- 4-tab info side -->
+    <div class="pmodal-info">
+      <div class="pmodal-head">
+        <div class="min-w-0 flex-1">
+          <h2>${escT(title)}</h2>
+          <div class="text-xs text-muted mt-0.5 flex items-center gap-2 flex-wrap">
+            ${niche ? `<span>${escT(niche)}</span><span>·</span>` : ''}
+            <span>${firstLaunch ? `أول ظهور ${escT(firstLaunch)}` : `عمر الإعلان ${days} يوم`}</span>
+            ${h ? `<span>·</span><b class="text-brand-ink num">قوة ${h.score}/100</b>` : ''}
+          </div>
+        </div>
+        ${badgeHtml}
+        <button type="button" class="pmodal-close" onclick="closeAdModal()" title="إغلاق">✕</button>
+      </div>
+
+      ${adminBarHtml}
+
+      <div class="pmodal-tabs">
+        <button type="button" class="on" data-pm-tab="todo" onclick="switchAdModalTab('todo')">🧭 واش نعمل؟</button>
+        <button type="button" data-pm-tab="nums" onclick="switchAdModalTab('nums')">📊 الأرقام</button>
+        <button type="button" data-pm-tab="copy" onclick="switchAdModalTab('copy')">📝 النص والفيديو</button>
+        <button type="button" data-pm-tab="sellers" onclick="switchAdModalTab('sellers')">🏪 شكون يبيعو <span id="pm-sellers-count" class="num text-[11px] bg-soft rounded-full px-1.5 ms-1">${storesCount}</span></button>
+      </div>
+
+      <div class="pmodal-tab-body">
+        <!-- Tab 1: واش نعمل؟ -->
+        <div class="pmodal-pane on" data-pm-pane="todo">
+          <div class="pmodal-verdict tone-${vInfo.tone}">
+            <div class="big">${vCopy.emoji}</div>
+            <div class="flex-1 min-w-0">
+              <h3>${escT(vCopy.title)}</h3>
+              <p>${escT(vCopy.desc)}</p>
+              <div class="pmodal-meter">${meterHtml}</div>
+              <small class="block mt-1 font-semibold">قوة الفرصة: ${rating} من 5</small>
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>🔍 علاش قلنا هكا؟</h4>
+            <div id="pm-checks-grid" class="pmodal-checks">
+              ${_modalChecksHtml(a, stateCode, days, activeAds, totalAds, storesCount, null, 0)}
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>💰 حساب سريع للربح <span class="text-[11px] font-normal text-muted">— ${knownPrice ? 'من سعر المتجر، بدّل الأرقام حسبك' : 'السعر غير معروف — تقدر تكتب سعر تجريبي'}</span></h4>
+            <div class="pmodal-calc">
+              <div>
+                <small>سعر البيع (دج)</small>
+                <input id="pm-sell" type="number" min="0" step="100" value="${knownPrice || ''}" placeholder="غير معروف" oninput="recalcModalProfit()" class="num">
+              </div>
+              <div>
+                <small>الشراء التقريبي</small>
+                <input id="pm-buy" type="number" min="0" step="100" value="${estBuy || ''}" placeholder="0" oninput="recalcModalProfit()" class="num">
+              </div>
+              <div>
+                <small>تكلفة الإعلان للطلبية</small>
+                <input id="pm-ad" type="number" min="0" step="50" value="${estAd || ''}" placeholder="0" oninput="recalcModalProfit()" class="num">
+              </div>
+              <div id="pm-profit-wrap" class="hl ${estProfit != null && estProfit < 0 ? 'neg' : ''}">
+                <small>ربحك المتوقع (بعد 600 دج توصيل)</small>
+                <b id="pm-profit" class="num">${estProfit != null ? `${estProfit >= 0 ? '~' : ''}${estProfit.toLocaleString('en-US')} دج` : 'غير معروف'}</b>
+              </div>
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>⏳ نافذة الدخول</h4>
+            <div class="pmodal-window">
+              <span class="text-xs font-bold text-[#1f9d55]">مفتوحة</span>
+              <div class="bar"><i id="pm-window-pin" style="right:${initWinPct}%"></i></div>
+              <span class="text-xs font-bold text-[#d6453d]">متشبعة</span>
+            </div>
+            <p id="pm-window-note" class="text-xs text-muted mt-2 mb-0">كي يوصل عدد المتاجر لـ 10 أو أكثر، يولي صعيب تربح بنفس السعر.</p>
+          </div>
+
+          <div class="pmodal-box">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <h4 class="mb-1">🤖 الزوايا وكلام الفيديو (بالـ AI)</h4>
+                <p class="text-xs text-muted m-0">التحليل بالذكاء الاصطناعي يعمل عند الطلب فقط لتفادي التكلفة التلقائية.</p>
+              </div>
+              <button type="button" data-domain="${escT(a.store_domain || '')}" onclick="analyzeProductWithAI(this)"
+                class="px-3.5 py-2 rounded-xl bg-brand hover:bg-brand-ink text-white text-xs font-bold transition shrink-0">✨ حلّل بالـ AI</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: الأرقام -->
+        <div class="pmodal-pane" data-pm-pane="nums">
+          <div class="pmodal-kgrid">
+            <div class="kpi">
+              <div class="kpi-label">🏆 ترتيبو عند المتجر</div>
+              <div id="pm-store-rank" class="kpi-value num">…</div>
+              <div class="kpi-note">حسب عدد الإعلانات النشطة والمدة</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">⏱ مدة التشغيل</div>
+              <div class="kpi-value num">${days} يوم</div>
+              <div class="kpi-note">${firstLaunch ? `منذ ${escT(firstLaunch)}` : 'تاريخ الإطلاق غير محدد'}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">📢 إعلانات نشطة</div>
+              <div class="kpi-value num">${activeAds}${totalAds > activeAds ? ` <span class="text-sm font-normal text-muted">/ ${totalAds}</span>` : ''}</div>
+              <div id="pm-delta-14d" class="kpi-note">إجمالي إعلانات هذا المنتج</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">🔁 نسخ من نفس الإعلان</div>
+              <div class="kpi-value num">${copies}</div>
+              <div class="kpi-note">${copies > 1 ? 'المتجر يكرر الإعلان = إشارة ربح' : 'نسخة واحدة مسجلة'}</div>
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>📈 عدد الإعلانات يومياً (آخر 21 يوم)</h4>
+            <div id="pm-daily-spark">
+              <svg class="spark" style="height:96px" data-pts="${escT(initSparkPts.join(','))}" data-color="${escT(sparkColor)}"></svg>
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>ℹ️ تفاصيل إضافية</h4>
+            <div class="pmodal-checks">
+              <div class="pmodal-check">📱 <span>المنصات: <b>${escT(platformsText)}</b></span></div>
+              <div class="pmodal-check">${video ? '🎬' : '🖼️'} <span>الوسائط: <b>${video ? 'فيديو' : 'صورة'}</b></span></div>
+              <div class="pmodal-check">🛒 <span>الزر: <b>${escT(a.cta_text || 'اطلب الآن')}</b></span></div>
+              <div class="pmodal-check">🌐 <span>المتجر: <b dir="ltr">${escT(a.store_domain || a.platform || 'غير محدد')}</b></span></div>
+              <div class="pmodal-check">${escT(foundViaPair[1])} <span>المصدر: <b>${escT(foundViaPair[0])}</b></span></div>
+              ${a.page_id ? `<div class="pmodal-check">🆔 <span>Page ID: <b class="font-mono">${escT(a.page_id)}</b></span></div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: النص والفيديو -->
+        <div class="pmodal-pane" data-pm-pane="copy">
+          <div class="pmodal-box" style="margin-top:0">
+            <h4>
+              <span>📝 نص الإعلان</span>
+              <button type="button" onclick="copyAdText(lastAdBody)" class="ms-auto px-2.5 py-1 rounded-lg border border-line bg-soft hover:bg-brand-soft text-xs font-bold text-ink">📋 نسخ النص</button>
+            </h4>
+            <div class="pmodal-copybox">${escT(a.body || 'لا يوجد نص مسجل لهذا الإعلان.')}</div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>🎬 الفيديو والنسخ</h4>
+            <div class="flex flex-wrap gap-2">
+              ${downloadHref ? `<a href="${downloadHref}" download target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-brand text-white text-xs font-bold hover:bg-brand-ink">⬇️ تحميل ${video ? 'الفيديو' : 'الصورة'}</a>` : ''}
+              ${g && g.count > 1 ? `<button type="button" data-key="${escT(g.key)}" data-title="${escT((a.page_name || '') + ' — ' + g.count + ' إعلان لنفس المنتج')}" onclick="closeAdModal(); openGroupModal(this.dataset.key, this.dataset.title)" class="px-3 py-2 rounded-xl border border-line bg-white hover:bg-soft text-xs font-bold text-ink">📦 عرض كل الـ ${g.count} إعلان لهذا المنتج</button>` : ''}
+              <button type="button" data-domain="${escT(a.store_domain || '')}" onclick="analyzeProductWithAI(this)" class="px-3 py-2 rounded-xl border border-[#f3c9b3] bg-brand-soft text-brand-ink text-xs font-bold hover:bg-brand hover:text-white">✨ استخراج الزوايا والسكريبت (AI)</button>
+            </div>
+          </div>
+
+          <div class="pmodal-box">
+            <h4>🔎 البحث عن المنشور الأصلي</h4>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-id="${escT(a.ad_id)}" onclick="searchAdOnGoogle(this.dataset.id)" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold hover:opacity-90">🔎 جوجل</button>
+              <button type="button" data-id="${escT(a.ad_id)}" onclick="searchAdOnBing(this.dataset.id)" class="px-3 py-1.5 rounded-xl border border-line bg-white text-ink text-xs font-bold hover:bg-soft">🅱️ Bing</button>
+              <button type="button" data-id="${escT(a.ad_id)}" onclick="copyAdGoogleQuery(this.dataset.id)" class="px-3 py-1.5 rounded-xl border border-line bg-white text-ink text-xs font-bold hover:bg-soft">📋 نسخ الاستعلام</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: شكون يبيعو -->
+        <div class="pmodal-pane" data-pm-pane="sellers">
+          <div id="pm-sellers-list" class="pmodal-box" style="margin-top:0">
+            ${_modalSellersHtml(initSeller)}
+          </div>
+          <div id="pm-sellers-note" class="pmodal-explain">
+            <span>💡</span>
+            <div>جاري تحميل مقارنة المتاجر…</div>
+          </div>
+        </div>
+      </div>
     </div>`;
-  document.getElementById('ad-modal').classList.remove('hidden');
+
+  const modalEl = document.getElementById('ad-modal');
+  modalEl.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+  if (window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+    window.AdsUI.drawSparks(modalEl);
+  }
+
+  // Hydrate full product detail asynchronously
+  fetch('/api/ads/' + encodeURIComponent(a.ad_id) + '/detail' + adminUserParam('?'))
+    .then(r => (r.ok ? r.json() : null))
+    .then(d => {
+      if (!d || reqId !== _adModalReqId) return;
+      const rankEl = document.getElementById('pm-store-rank');
+      if (rankEl) {
+        rankEl.innerHTML = d.store_rank
+          ? `#${Number(d.store_rank)} <span class="text-sm font-normal text-muted">من ${Number(d.store_products_total || d.store_rank)}</span>`
+          : '—';
+      }
+      const deltaEl = document.getElementById('pm-delta-14d');
+      if (deltaEl && d.delta_14d != null) {
+        if (d.delta_14d > 0) {
+          deltaEl.innerHTML = `<span class="delta up">▲ +${Number(d.delta_14d)} في آخر 14 يوم</span>`;
+        } else if (d.delta_14d < 0) {
+          deltaEl.innerHTML = `<span class="delta down">▼ ${Number(d.delta_14d)} في آخر 14 يوم</span>`;
+        } else {
+          deltaEl.textContent = 'مستقر خلال آخر 14 يوم';
+        }
+      }
+      const sparkWrap = document.getElementById('pm-daily-spark');
+      if (sparkWrap && Array.isArray(d.daily_series) && d.daily_series.length >= 2) {
+        sparkWrap.innerHTML = `<svg class="spark" style="height:96px" data-pts="${escT(d.daily_series.join(','))}" data-color="${escT(sparkColor)}"></svg>`;
+        if (window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+          window.AdsUI.drawSparks(sparkWrap);
+        }
+      }
+      const pinEl = document.getElementById('pm-window-pin');
+      if (pinEl && d.window_pct != null) {
+        pinEl.style.right = `${Math.max(5, Math.min(95, Number(d.window_pct)))}%`;
+      }
+      const checksEl = document.getElementById('pm-checks-grid');
+      if (checksEl) {
+        checksEl.innerHTML = _modalChecksHtml(
+          a, stateCode, days,
+          d.active_ads != null ? d.active_ads : activeAds,
+          d.total_ads != null ? d.total_ads : totalAds,
+          d.sellers_count || storesCount,
+          d.delta_14d,
+          d.new_sellers_7d || 0
+        );
+      }
+      const cntEl = document.getElementById('pm-sellers-count');
+      if (cntEl && d.sellers_count != null) cntEl.textContent = String(d.sellers_count);
+      const listEl = document.getElementById('pm-sellers-list');
+      if (listEl && Array.isArray(d.sellers)) {
+        listEl.innerHTML = _modalSellersHtml(d.sellers);
+      }
+      const noteEl = document.getElementById('pm-sellers-note');
+      if (noteEl && Array.isArray(d.sellers)) {
+        if (d.sellers.length <= 1) {
+          noteEl.innerHTML = '<span>💡</span><div>حالياً <b>متجر واحد فقط</b> يبيعو في قاعدتنا — إذا الأرقام قوية فهذي فرصة دخول مبكر قبل ما يدخلو منافسين آخرين.</div>';
+        } else {
+          const priced = d.sellers.filter(s => s.price_dzd).sort((x, y) => x.price_dzd - y.price_dzd);
+          if (priced.length) {
+            noteEl.innerHTML = `<span>💡</span><div>أرخص سعر مسجل <b>${Number(priced[0].price_dzd).toLocaleString('en-US')} دج</b> عند <b>${escT(priced[0].store_domain || priced[0].page_name)}</b> — راقب إذا يستمر بهذا السعر.</div>`;
+          } else {
+            noteEl.innerHTML = `<span>💡</span><div><b>${d.sellers.length} متاجر</b> تبيع نفس المنتج${d.new_sellers_7d ? ` (منهم <b>${d.new_sellers_7d}</b> دخلوا هذا الأسبوع)` : ''}.</div>`;
+          }
+        }
+      }
+    })
+    .catch(() => {});
 }
 
 document.addEventListener('keydown', e => {
@@ -773,6 +1251,173 @@ async function toggleCardTimeline(btn) {
   } catch (e) {
     box.innerHTML = `<div class="text-[11px] text-rose-600">خطأ: ${escT(e.message)}</div>`;
   }
+}
+
+// ── Phase 3: Mockup-style Product Card (Darija verdict + "علاش؟" + sparkline) ──
+const PCARD_STORE_COLORS = ['#2c6e63', '#ee6b2d', '#2f6fde', '#8b4fc9', '#d6453d', '#1f9d55'];
+const PCARD_TONE_COLOR = { g: '#1f9d55', b: '#2f6fde', a: '#d98a07', r: '#d6453d', o: '#ee6b2d' };
+
+function productTitleFromAd(raw) {
+  const body = String(raw.body || '').replace(/https?:\/\/\S+/g, ' ').replace(/#[^\s#]+/g, ' ');
+  const firstLine = body.split(/\r?\n/).map(s => s.trim()).find(s => s.length >= 6);
+  if (firstLine) {
+    return firstLine.length > 56 ? firstLine.slice(0, 56).trim() + '…' : firstLine;
+  }
+  return raw.page_name || raw.store_domain || 'منتج بدون عنوان';
+}
+
+function productStoresLabel(n) {
+  if (n <= 1) return 'متجر واحد';
+  if (n === 2) return 'متجرين';
+  if (n <= 10) return `${n} متاجر`;
+  return `${n} متجر`;
+}
+
+function inferProductStateCode(raw) {
+  const code = ((raw.group || {}).state || {}).code;
+  if (code) return code;
+  const g = raw.group || null;
+  const active = g ? g.active > 0 : !!raw.is_active;
+  const days = Math.max(raw.days_active || 1, g ? (g.max_days || 0) : 0);
+  if (!active) return 'ended';
+  if (days >= 21) return 'winner';
+  if (days <= 7) return 'testing';
+  return 'steady';
+}
+
+function productWhyDarija(raw, stateCode, days, activeAds, totalAds, storesCount) {
+  const rs = (raw.group || {}).restock;
+  const stLabel = productStoresLabel(storesCount);
+  if (rs && rs.at) {
+    return `<b>نجح في التست واستورد</b> — عاود أطلق نفس الإعلان بعد التوقف (${activeAds} نشط).`;
+  }
+  switch (stateCode) {
+    case 'scaling':
+      return `<b>${stLabel}</b> ${storesCount > 1 ? 'تبيعو' : 'يبيعو'}، <b>${activeAds}</b> إعلان نشط وأقدم إعلان عمره <b>${days} يوم</b> ومازال يزيد.`;
+    case 'winner':
+      return `يباع منذ <b>${days} يوم</b> بلا توقف — <b>${activeAds}</b> إعلان نشط عند <b>${stLabel}</b>.`;
+    case 'passed':
+      return `تجاوز مرحلة التست بنجاح: <b>${days} يوم</b> خدمة و<b>${activeAds}</b> إعلان نشط.`;
+    case 'comeback':
+      return `توقف ثم <b>رجع بقوة</b> — إشارة طلب موسمي (${activeAds} إعلان نشط الآن).`;
+    case 'paused':
+      return `كان يربح (${totalAds} إعلان، <b>${days} يوم</b>) وتوقف مؤقتاً — راقب عودته.`;
+    case 'testing':
+      return `<b>${stLabel}</b> بدأ يجربو منذ <b>${days} يوم</b> (${activeAds} إعلان). بكري باش نحكمو عليه.`;
+    case 'fading':
+      return `النشاط راهو ينقص عند <b>${stLabel}</b> (${activeAds} من ${totalAds} إعلان مازال يخدم).`;
+    case 'stale':
+      return `شغّال منذ <b>${days} يوم</b> بلا إعلانات جديدة — ممكن تشبّع.`;
+    case 'steady':
+      return `<b>${stLabel}</b>، <b>${activeAds}</b> إعلان نشط وعمره <b>${days} يوم</b> (مستقر بلا زيادة جديدة).`;
+    case 'failed':
+      return `<b>${stLabel}</b> جربوه وحبسو في وقت قصير (${days} يوم) — تجنبو.`;
+    case 'ended':
+      return `<b>${stLabel}</b> حبسوه كامل${days ? ` بعد <b>${days} يوم</b>` : ''} — لا تدخل الآن.`;
+    default:
+      return `${stLabel} · <b>${activeAds}</b> إعلان نشط منذ <b>${days} يوم</b>.`;
+  }
+}
+
+function productStoreDotsHtml(raw, storesCount) {
+  const doms = Array.isArray(raw.store_domains) && raw.store_domains.length
+    ? raw.store_domains
+    : (raw.store_domain ? [raw.store_domain] : []);
+  const shown = Math.min(Math.max(doms.length, storesCount, 1), 4);
+  let dots = '';
+  for (let i = 0; i < shown; i++) {
+    const ch = (doms[i] || raw.page_name || 'M').replace(/^www\./, '').charAt(0).toUpperCase() || 'M';
+    dots += `<span class="pcard-dot" style="background:${PCARD_STORE_COLORS[i % PCARD_STORE_COLORS.length]}" title="${escT(doms[i] || raw.page_name || '')}">${escT(ch)}</span>`;
+  }
+  const label = storesCount > 1
+    ? productStoresLabel(storesCount)
+    : escT(raw.store_domain || raw.page_name || 'متجر واحد');
+  return `<div class="pcard-stores">${dots}<small class="ms-2 text-[11.5px] text-muted font-semibold truncate">${label}</small></div>`;
+}
+
+function productCardHtml(raw) {
+  const a = escAd(raw);
+  const g = raw.group || null;
+  const stateCode = inferProductStateCode(raw);
+  const vInfo = (window.AdsUI && window.AdsUI.verdictInfo) ? window.AdsUI.verdictInfo(stateCode) : { tone: 'a', label: 'تحت التجربة' };
+  const badgeHtml = (window.AdsUI && window.AdsUI.verdictBadge) ? window.AdsUI.verdictBadge(stateCode) : '';
+  const days = Math.max(raw.days_active || 1, g ? (g.max_days || 0) : 0);
+  const activeAds = g ? Number(g.active || 0) : (raw.is_active ? 1 : 0);
+  const totalAds = g ? Number(g.count || 1) : 1;
+  const storesCount = Math.max(Number(raw.stores_count || 0), raw.store_domain ? 1 : 1);
+  const title = productTitleFromAd(raw);
+  const niche = (Array.isArray(raw.niches) && raw.niches.length) ? (raw.niches[0].name || raw.niches[0].slug || '') : '';
+  const whyHtml = productWhyDarija(raw, stateCode, days, activeAds, totalAds, storesCount);
+  const sparkColor = PCARD_TONE_COLOR[vInfo.tone] || '#ee6b2d';
+  const sparkHtml = (window.AdsUI && Array.isArray(raw.spark) && raw.spark.length >= 2)
+    ? window.AdsUI.sparkline(raw.spark, sparkColor)
+    : '';
+  const priceText = raw.price_dzd ? `${Number(raw.price_dzd).toLocaleString('en-US')} دج` : 'غير معروف';
+  const previewImg = a.preview_image_url || '';
+  const videoSrc = cardVideoSrc(raw);
+  const menuId = 'admenu-' + String(a.ad_id || '').replace(/[^0-9A-Za-z_-]/g, '');
+  const adFbUrl = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(raw.ad_id || '')}`;
+
+  return `<article class="pcard">
+    <div class="pcard-thumb">
+      <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-faint text-[11px] font-semibold">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-7 h-7 opacity-40"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      </div>
+      ${previewImg ? `<img src="${previewImg}" alt="صورة المنتج" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">` : ''}
+      ${videoSrc ? `
+        <button type="button" data-src="${videoSrc}" onclick="playCardVideo(this)" title="تشغيل الفيديو"
+          class="absolute bottom-2.5 left-2.5 z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center text-sm shadow transition">▶</button>` : ''}
+      ${badgeHtml}
+      <span class="pcard-days num">${activeAds > 0 ? `${days} يوم` : 'متوقف'}</span>
+    </div>
+
+    <div class="pcard-body">
+      <div class="flex items-start justify-between gap-2">
+        <button type="button" data-id="${a.ad_id}" onclick="openAdDetails(this.dataset.id)"
+          class="pcard-title text-right hover:text-brand-ink transition line-clamp-2 flex-1">${escT(title)}</button>
+        ${niche ? `<span class="text-[11px] text-muted bg-soft px-2 py-0.5 rounded-full shrink-0">${escT(niche)}</span>` : ''}
+      </div>
+
+      <div class="pcard-why">💡 ${whyHtml}</div>
+
+      ${sparkHtml}
+
+      <div class="pcard-stats">
+        <div>
+          <b class="num">${activeAds}${totalAds > activeAds ? `<span class="text-[11px] font-normal text-muted"> / ${totalAds}</span>` : ''}</b>
+          إعلان نشط
+        </div>
+        <div>
+          <b class="num">${escT(priceText)}</b>
+          سعر البيع
+        </div>
+        ${raw.hunter && raw.hunter.score ? `<div class="ms-auto text-left"><b class="num text-brand-ink">${raw.hunter.score}</b>القوة</div>` : ''}
+      </div>
+
+      <div class="pcard-foot relative">
+        ${productStoreDotsHtml(raw, storesCount)}
+        <div class="flex items-center gap-1 shrink-0">
+          ${g && g.count > 1 ? `<button type="button" data-key="${escT(g.key)}" data-title="${escT((raw.page_name || '') + ' — ' + g.count + ' إعلان لنفس المنتج')}"
+            onclick="openGroupModal(this.dataset.key, this.dataset.title)" title="كل إعلانات المنتج"
+            class="pcard-star text-[11px] font-bold text-ink num">📦</button>` : ''}
+          ${winStarHtml(raw, 'pcard-star')}
+          <button type="button" data-id="${a.ad_id}" onclick="openAdDetails(this.dataset.id)" title="تفاصيل المنتج"
+            class="pcard-star text-xs font-bold text-brand-ink">↗</button>
+          <button type="button" onclick="toggleAdMenu(event, '${menuId}')" class="pcard-star text-sm font-bold text-muted" title="خيارات إضافية">⋯</button>
+        </div>
+        <div id="${menuId}" class="ad-menu hidden absolute left-0 bottom-11 w-52 bg-white border border-line rounded-xl shadow-xl p-1.5 z-30 text-xs font-semibold">
+          ${quickFilterItems(a)}
+          ${a.link_url ? `<a href="${a.link_url}" target="_blank" rel="noopener" class="block text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">فتح المتجر</a>` : ''}
+          <a href="${adFbUrl}" target="_blank" rel="noopener" class="block text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">مكتبة إعلانات Meta</a>
+          <button type="button" data-text="${a.body || ''}" onclick="copyAdText(this.dataset.text)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">نسخ نص الإعلان</button>
+          ${a.store_domain ? `<button type="button" data-domain="${a.store_domain}" onclick="analyzeStore(this.dataset.domain)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">تحليل المتجر (AI)</button>` : ''}
+          ${a.page_id
+            ? `<button type="button" data-page="${a.page_id}" data-name="${a.page_name || ''}" onclick="trackPage(this.dataset.page, this.dataset.name)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">تتبّع الصفحة</button>`
+            : (a.store_domain ? `<button type="button" data-domain="${a.store_domain}" onclick="trackDomain(this.dataset.domain)" class="w-full text-right px-3 py-2 rounded-lg hover:bg-soft text-ink">تتبّع المتجر</button>` : '')}
+        </div>
+      </div>
+    </div>
+  </article>`;
 }
 
 // Compact ad card: media, who, three numbers, two lines of copy, actions.

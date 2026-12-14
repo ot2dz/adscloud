@@ -1,0 +1,83 @@
+  <!-- VIEW: SAVED & ALERTS (Phase 7) -->
+  <section id="view-saved" class="hidden space-y-5">
+    <!-- Header -->
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-ink tracking-tight">⭐ محفوظاتي</h1>
+        <p class="text-sm text-muted mt-1">كل واش حفظتو في بلاصة وحدة — منتجات، متاجر، وإعلانات. ونبهوك وقت ما يتبدل حاجة.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="createSavedFolder()"
+                class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-ink text-white text-xs font-bold transition shadow-sm">
+          ＋ مجلد جديد
+        </button>
+        <button type="button" onclick="loadSaved()"
+                class="px-3.5 py-2 rounded-xl border border-line bg-white hover:bg-soft text-xs font-semibold text-ink transition">
+          ↻ تحديث
+        </button>
+      </div>
+    </div>
+
+    <div class="saved-layout">
+      <!-- Right/Start: Folders + Saved Grid -->
+      <div class="space-y-4 min-w-0">
+        <div class="saved-folders" id="saved-folders-bar">
+          <span class="saved-fold on">⭐ كل المحفوظات <small>0</small></span>
+        </div>
+
+        <div id="saved-items-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="col-span-full bg-white border border-line rounded-2xl py-10 text-center text-sm text-muted">جاري تحميل المحفوظات…</div>
+        </div>
+      </div>
+
+      <!-- Left/End: Sticky Alerts & Rules Sidebar -->
+      <aside class="saved-alerts space-y-4">
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h3 class="text-[15px] font-bold text-ink m-0">🔔 التنبيهات</h3>
+            <span id="saved-alerts-badge" class="v a">0 حديثة</span>
+          </div>
+          <div id="saved-alerts-list">
+            <div class="py-5 text-center text-xs text-muted">جاري التحميل…</div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-line">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h3 class="text-[15px] font-bold text-ink m-0">⚙️ نبهني كي…</h3>
+            <span id="saved-rules-status" class="text-[11px] font-semibold text-emerald-700 hidden">تم الحفظ ✓</span>
+          </div>
+
+          <div class="space-y-2">
+            <button type="button" class="saved-rule w-full text-right" onclick="toggleAlertRule('rule_saved_scaling')">
+              <span>📈 منتج محفوظ يبدا يسكايل</span>
+              <span id="rule-toggle-scaling" class="saved-toggle" aria-checked="true"></span>
+            </button>
+
+            <button type="button" class="saved-rule w-full text-right" onclick="toggleAlertRule('rule_store_new_product')">
+              <span>🏪 متجر نراقبو يطلق منتج جديد</span>
+              <span id="rule-toggle-store" class="saved-toggle" aria-checked="true"></span>
+            </button>
+
+            <div class="saved-rule flex-col items-stretch gap-2">
+              <button type="button" class="flex items-center gap-2 w-full text-right" onclick="toggleAlertRule('rule_niche_winner')">
+                <span>🔥 منتج جديد رابح في فئة</span>
+                <span id="rule-toggle-niche" class="saved-toggle" aria-checked="false"></span>
+              </button>
+              <select id="rule-niche-select" onchange="saveAlertRuleNiche(this.value)"
+                      class="w-full bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-semibold text-ink focus:outline-none focus:border-brand">
+                <option value="">كل الفئات</option>
+              </select>
+            </div>
+
+            <button type="button" class="saved-rule w-full text-right" onclick="toggleAlertRule('send_telegram')">
+              <span>📲 ابعث التنبيهات على تيليغرام</span>
+              <span id="rule-toggle-telegram" class="saved-toggle" aria-checked="false"></span>
+            </button>
+
+            <div id="saved-tg-hint" class="text-[11.5px] text-muted px-1 leading-relaxed"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>

@@ -1,55 +1,159 @@
-  <!-- VIEW: TARGETS (SPY ON PAGES, STORES, KEYWORDS) -->
-  <section id="view-targets" class="hidden space-y-4">
-    <!-- Add Target Card -->
-    <div class="bg-white border border-[#cfe0f5] rounded-2xl p-5 space-y-4 shadow-[0_8px_20px_rgba(23,43,77,0.04)]">
+  <!-- VIEW: COMPETITORS (Phase 6 simplified stores view + legacy tracked list) -->
+  <section id="view-targets" class="hidden space-y-5">
+    <!-- Top Header + Period Selector -->
+    <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h3 class="font-bold text-[#102a56] text-sm">🎯 إضافة منافس جديد للتتبع</h3>
-        <p class="text-xs text-slate-500 mt-1">صفحة فيسبوك، متجر، كلمة مفتاحية أو رابط مكتبة إعلانات. الصفحات التي تتبّعها من إضافة المتصفح تظهر هنا أيضاً.</p>
+        <h1 class="text-2xl font-bold text-ink tracking-tight">🏪 المنافسون</h1>
+        <p class="text-sm text-muted mt-1">شكون يكبر وشكون يطيح. كل متجر عندو جملة وحدة تلخص واش راهو يدير.</p>
       </div>
-      <div id="schedule-off-note" class="hidden text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">⏸ الفحص الدوري التلقائي معطّل حالياً من الإعدادات — استعمل «فحص الآن» أو اطلب من المدير تفعيله.</div>
-      <div class="grid md:grid-cols-12 gap-3">
-        <select id="new-target-type" class="md:col-span-3 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500">
-          <option value="page">صفحة فيسبوك (رابط أو ID)</option>
-          <option value="domain">دومين متجر (مثل bxrrt.com)</option>
-          <option value="keyword">كلمة مفتاحية</option>
-          <option value="custom_url">رابط مكتبة إعلانات كامل ومخصص</option>
-        </select>
-        <input id="new-target-value" placeholder="القيمة: رابط الصفحة، bxrrt.com، كلمة مفتاحية، أو رابط مخصص…" class="md:col-span-5 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
-        <input id="new-target-label" placeholder="تسمية اختيارية (اسم المنافس)…" class="md:col-span-2 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
-        <button onclick="addTarget()" class="md:col-span-2 bg-emerald-600 hover:bg-emerald-700 rounded-xl font-bold text-sm text-white px-4 py-2.5 transition shadow-sm">+ تتبّع المنافس</button>
-      </div>
-      <div class="flex items-center gap-4 text-xs text-slate-500 flex-wrap font-medium">
-        <span>فحص دوري كل:</span>
-        <input id="new-target-interval" type="number" min="1" value="12" class="w-16 bg-[#f8fbff] border border-[#b7c9e2] rounded-lg px-2 py-1 text-slate-800 font-bold text-center">
-        <span>ساعة</span>
-        <span>· يقوم النظام بفحص الهدف وسحب الإعلانات الجديدة فقط مع التوقف الذكي لتوفير الرام.</span>
+      <div class="flex items-center gap-2.5 flex-wrap">
+        <div class="comp-seg" id="comp-mode-seg">
+          <button type="button" id="comp-mode-stores" class="on" onclick="setCompetitorsMode('stores')">🏪 المتاجر (<span id="comp-stores-count" class="num">0</span>)</button>
+          <button type="button" id="comp-mode-followed" onclick="setCompetitorsMode('followed')">🔔 المتابعة التلقائية (<span id="comp-followed-count" class="num">0</span>)</button>
+        </div>
+        <div class="comp-seg" id="comp-days-seg">
+          <button type="button" data-days="7" onclick="setCompetitorsDays(7)">7 أيام</button>
+          <button type="button" data-days="30" class="on" onclick="setCompetitorsDays(30)">30 يوم</button>
+          <button type="button" data-days="90" onclick="setCompetitorsDays(90)">90 يوم</button>
+        </div>
       </div>
     </div>
 
-    <!-- Targets List Table -->
-    <div class="bg-white border border-[#cfe0f5] rounded-2xl overflow-hidden shadow-[0_8px_20px_rgba(23,43,77,0.04)]">
-      <div class="px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/60">
-        <h4 class="font-bold text-[#102a56] text-sm">منافسوك <span id="targets-count" class="text-slate-400 font-semibold"></span></h4>
-        <div class="flex gap-2.5">
-          <button onclick="scanAllTargets()" class="text-xs bg-white hover:bg-[#eef6ff] text-blue-700 px-3.5 py-1.5 rounded-lg border border-[#cfe0f5] font-bold shadow-sm transition">⚡ فحص الكل الآن</button>
-          <button onclick="loadTargets()" class="text-xs text-slate-600 hover:text-blue-600 font-bold">تحديث</button>
+    <!-- MODE 1: SIMPLIFIED STORES TABLE + STORE PROFILE (Phase 6 default) -->
+    <div id="comp-stores-panel" class="space-y-5">
+      <!-- Search & Filter Row -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex-1 min-w-[240px] flex items-center gap-2 bg-white border border-line rounded-xl px-3.5 py-2 focus-within:border-brand transition">
+          <span class="text-muted text-sm">🔎</span>
+          <input id="comp-search" type="text" placeholder="اكتب اسم متجر، صفحة فيسبوك، أو منتج…"
+                 oninput="scheduleCompetitorsReload()"
+                 class="w-full bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none">
+        </div>
+        <select id="comp-niche-filter" onchange="loadCompetitorStores()"
+                class="bg-white border border-line rounded-xl px-3.5 py-2 text-xs font-semibold text-ink focus:outline-none focus:border-brand">
+          <option value="">📦 الفئة: الكل</option>
+        </select>
+        <select id="comp-status-filter" onchange="loadCompetitorStores()"
+                class="bg-white border border-line rounded-xl px-3.5 py-2 text-xs font-semibold text-ink focus:outline-none focus:border-brand">
+          <option value="">📈 الحالة: الكل</option>
+          <option value="growing">🟢 يكبر / يكبر بسرعة</option>
+          <option value="new">🟠 جديد</option>
+          <option value="steady">🔵 مستقر</option>
+          <option value="falling">🔴 يطيح</option>
+        </select>
+        <button type="button" onclick="loadCompetitorStores()" class="px-3.5 py-2 rounded-xl border border-line bg-white hover:bg-soft text-xs font-semibold text-ink transition">↻ تحديث</button>
+      </div>
+
+      <!-- Stores Table -->
+      <div class="comp-table" id="comp-stores-table">
+        <div class="comp-row head">
+          <span>المتجر</span>
+          <span>الحالة</span>
+          <span class="comp-col-ads">إعلانات نشطة</span>
+          <span class="comp-col-trend">الاتجاه</span>
+          <span class="comp-col-say">الخلاصة</span>
+          <span></span>
+        </div>
+        <div id="comp-stores-body">
+          <div class="p-8 text-center text-sm text-muted">جاري تحميل قائمة المنافسين…</div>
         </div>
       </div>
-      <div id="cat-bar-target" class="px-5 py-3 border-b border-slate-100"></div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead class="text-slate-500 text-xs bg-slate-50 border-b border-slate-200">
-            <tr>
-              <th class="py-3 px-5 text-right font-bold">النوع</th>
-              <th class="text-right px-5 font-bold">المنافس</th>
-              <th class="text-right px-5 font-bold">النشاط</th>
-              <th class="text-right px-5 font-bold">التكرار</th>
-              <th class="text-right px-5 font-bold">آخر فحص</th>
-              <th class="text-center px-5 font-bold">إجراءات</th>
-            </tr>
-          </thead>
-          <tbody id="targets-list" class="divide-y divide-slate-100"></tbody>
-        </table>
+
+      <!-- Store Profile Section (populated when clicking any store, auto-loaded for #1) -->
+      <div id="comp-profile-wrap" class="hidden space-y-4 pt-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <h2 class="text-lg font-bold text-ink truncate">👁 نظرة على: <span id="comp-prof-name" dir="ltr" class="text-brand-ink"></span></h2>
+            <span id="comp-prof-page" class="text-xs text-muted truncate"></span>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="comp-prof-watch-btn" onclick="watchActiveCompetitor()"
+                    class="px-3.5 py-2 rounded-xl border border-line bg-white hover:border-brand text-xs font-bold text-ink transition">
+              🔔 راقب هذا المتجر
+            </button>
+            <button type="button" onclick="openActiveCompetitorBank()"
+                    class="px-3.5 py-2 rounded-xl border border-line bg-white hover:bg-soft text-xs font-semibold text-ink transition">
+              🗂 كل إعلاناته
+            </button>
+            <button type="button" data-admin-only onclick="scrapeActiveCompetitor()"
+                    class="hidden px-3.5 py-2 rounded-xl bg-brand hover:bg-brand-ink text-white text-xs font-bold transition shadow-sm">
+              📥 اسحب هذا المتجر الآن
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 KPIs -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3" id="comp-prof-kpis"></div>
+
+        <!-- Activity Chart + Hero/Comeback/Failed Products -->
+        <div class="comp-profile-grid">
+          <div class="comp-p-card">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h3 class="m-0">📈 النشاط عبر الزمن</h3>
+              <span id="comp-prof-chart-meta" class="text-xs text-muted num"></span>
+            </div>
+            <div id="comp-prof-chart"></div>
+            <div id="comp-prof-chart-axis" class="flex justify-between text-[11px] text-muted mt-2 font-mono"></div>
+          </div>
+          <div class="comp-p-card">
+            <h3>🏆 المنتج البطل والمنتجات البارزة</h3>
+            <div id="comp-prof-products"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODE 2: LEGACY FOLLOWED TARGETS (preserved so no feature is lost) -->
+    <div id="comp-followed-panel" class="hidden space-y-4">
+      <div class="bg-white border border-line rounded-2xl p-5 space-y-4">
+        <div>
+          <h3 class="font-bold text-ink text-sm">🎯 إضافة منافس للمتابعة التلقائية</h3>
+          <p class="text-xs text-muted mt-1">صفحة فيسبوك، متجر، كلمة مفتاحية أو رابط مكتبة إعلانات. الصفحات التي تتبّعها من إضافة المتصفح تظهر هنا أيضاً.</p>
+        </div>
+        <div id="schedule-off-note" class="hidden text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">⏸ الفحص الدوري التلقائي معطّل حالياً من الإعدادات — استعمل «فحص الآن» أو اطلب من المدير تفعيله.</div>
+        <div class="grid md:grid-cols-12 gap-3">
+          <select id="new-target-type" class="md:col-span-3 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink font-semibold focus:outline-none focus:border-brand">
+            <option value="page">صفحة فيسبوك (رابط أو ID)</option>
+            <option value="domain">دومين متجر (مثل bxrrt.com)</option>
+            <option value="keyword">كلمة مفتاحية</option>
+            <option value="custom_url">رابط مكتبة إعلانات كامل ومخصص</option>
+          </select>
+          <input id="new-target-value" placeholder="القيمة: رابط الصفحة، bxrrt.com، كلمة مفتاحية، أو رابط مخصص…" class="md:col-span-5 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-brand">
+          <input id="new-target-label" placeholder="تسمية اختيارية (اسم المنافس)…" class="md:col-span-2 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-brand">
+          <button onclick="addTarget()" class="md:col-span-2 bg-brand hover:bg-brand-ink rounded-xl font-bold text-sm text-white px-4 py-2.5 transition shadow-sm">+ تتبّع المنافس</button>
+        </div>
+        <div class="flex items-center gap-4 text-xs text-muted flex-wrap font-medium">
+          <span>فحص دوري كل:</span>
+          <input id="new-target-interval" type="number" min="1" value="12" class="w-16 bg-soft border border-line rounded-lg px-2 py-1 text-ink font-bold text-center">
+          <span>ساعة</span>
+          <span>· يقوم النظام بفحص الهدف وسحب الإعلانات الجديدة فقط مع التوقف الذكي.</span>
+        </div>
+      </div>
+
+      <div class="bg-white border border-line rounded-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-line flex justify-between items-center bg-soft/60">
+          <h4 class="font-bold text-ink text-sm">قائمة المتابعة التلقائية <span id="targets-count" class="text-muted font-semibold"></span></h4>
+          <div class="flex gap-2.5">
+            <button onclick="scanAllTargets()" class="text-xs bg-white hover:bg-brand-soft text-brand-ink px-3.5 py-1.5 rounded-lg border border-line font-bold transition">⚡ فحص الكل الآن</button>
+            <button onclick="loadTargets()" class="text-xs text-muted hover:text-ink font-bold">تحديث</button>
+          </div>
+        </div>
+        <div id="cat-bar-target" class="px-5 py-3 border-b border-line"></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-muted text-xs bg-soft border-b border-line">
+              <tr>
+                <th class="py-3 px-5 text-right font-bold">النوع</th>
+                <th class="text-right px-5 font-bold">المنافس</th>
+                <th class="text-right px-5 font-bold">النشاط</th>
+                <th class="text-right px-5 font-bold">التكرار</th>
+                <th class="text-right px-5 font-bold">آخر فحص</th>
+                <th class="text-center px-5 font-bold">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="targets-list" class="divide-y divide-line"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </section>

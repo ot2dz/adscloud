@@ -1,9 +1,9 @@
   <!-- VIEW: GLOBAL / FOREIGN MARKET (manual scans) -->
   <section id="view-global" class="hidden space-y-4">
-    <div class="bg-white border border-[#cfe0f5] rounded-2xl p-5 space-y-4 shadow-[0_8px_20px_rgba(23,43,77,0.04)]">
+    <div class="bg-white border border-line rounded-2xl p-5 space-y-4 shadow-sm">
       <div>
-        <h3 class="font-bold text-[#102a56] text-sm">السوق الخارجي — ما يربح في الخارج قبل أن يصل الجزائر</h3>
-        <p class="text-xs text-slate-500 mt-1">
+        <h3 class="font-bold text-ink text-sm">السوق الخارجي — ما يربح في الخارج قبل أن يصل الجزائر</h3>
+        <p class="text-xs text-muted mt-1">
           ابحث بكلمة في دولة (مثل «بدون ثقب» في مصر) لترى المنتجات التي تبيع هناك، أو أضف دومين متجر أجنبي.
           اكتب الكلمة بلهجة البلد («من غير شنيور» في مصر، «sans perçage» في فرنسا)، واختر «بحث واسع» إذا رجع المطابق بنتائج قليلة.
           الفحص يدوي فقط، وإعلانات هذا القسم معزولة تماماً عن بنك الجزائر.
@@ -11,12 +11,12 @@
       </div>
       <div class="grid md:grid-cols-12 gap-3">
         <select id="global-kw-country"
-          class="md:col-span-3 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"></select>
+          class="md:col-span-3 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm font-bold text-ink focus:outline-none focus:ring-1 focus:ring-brand/30 focus:border-brand"></select>
         <input id="global-kw-value" placeholder="كلمة البحث: بدون ثقب، sans perçage…"
           onkeydown="if (event.key === 'Enter') addGlobalKeyword()"
-          class="md:col-span-4 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          class="md:col-span-4 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand/30 focus:border-brand">
         <select id="global-kw-match" title="مطابق: العبارة كما هي بالضبط. واسع: كل الكلمات بأي ترتيب، فيجد نتائج أكثر."
-          class="md:col-span-2 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          class="md:col-span-2 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm font-bold text-ink focus:outline-none focus:ring-1 focus:ring-brand/30 focus:border-brand">
           <option value="exact">🎯 مطابق</option>
           <option value="broad">🔍 بحث واسع</option>
         </select>
@@ -25,25 +25,25 @@
       </div>
       <div class="grid md:grid-cols-12 gap-3">
         <input id="global-target-value" placeholder="دومين المتجر: flolyeb.com"
-          class="md:col-span-5 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          class="md:col-span-5 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand/30 focus:border-brand">
         <input id="global-target-label" placeholder="تسمية اختيارية (اسم المتجر)"
-          class="md:col-span-4 bg-[#f8fbff] border border-[#b7c9e2] rounded-xl px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          class="md:col-span-4 bg-soft border border-line rounded-xl px-3 py-2.5 text-sm text-ink placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-brand/30 focus:border-brand">
         <button onclick="addGlobalTarget()"
           class="md:col-span-3 bg-emerald-600 hover:bg-emerald-700 rounded-xl font-bold text-sm text-white px-4 py-2.5 transition shadow-sm">+ إضافة متجر خارجي</button>
       </div>
     </div>
 
-    <div class="bg-white border border-[#cfe0f5] rounded-2xl overflow-hidden shadow-[0_8px_20px_rgba(23,43,77,0.04)]">
-      <div class="px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/60 gap-2 flex-wrap">
-        <h4 class="font-bold text-[#102a56] text-sm">ما تتابعه في السوق الخارجي <span id="global-targets-count" class="text-slate-400 font-semibold"></span></h4>
+    <div class="bg-white border border-line rounded-2xl overflow-hidden shadow-sm">
+      <div class="px-5 py-4 border-b border-line flex justify-between items-center bg-soft/60 gap-2 flex-wrap">
+        <h4 class="font-bold text-ink text-sm">ما تتابعه في السوق الخارجي <span id="global-targets-count" class="text-muted font-semibold"></span></h4>
         <div class="flex gap-2.5">
-          <button onclick="scanAllGlobal()" class="text-xs bg-white hover:bg-[#eef6ff] text-blue-700 px-3.5 py-1.5 rounded-lg border border-[#cfe0f5] font-bold shadow-sm transition">فحص الكل الآن</button>
-          <button onclick="loadGlobal()" class="text-xs text-slate-600 hover:text-blue-600 font-bold">تحديث</button>
+          <button onclick="scanAllGlobal()" class="text-xs bg-white hover:bg-brand-soft text-brand-ink px-3.5 py-1.5 rounded-lg border border-line font-bold shadow-sm transition">فحص الكل الآن</button>
+          <button onclick="loadGlobal()" class="text-xs text-slate-600 hover:text-brand-ink font-bold">تحديث</button>
         </div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
-          <thead class="text-slate-500 text-xs bg-slate-50 border-b border-slate-200">
+          <thead class="text-muted text-xs bg-soft border-b border-line">
             <tr>
               <th class="py-3 px-5 text-right font-bold">الكلمة / المتجر</th>
               <th class="text-right px-5 font-bold">الدولة</th>
@@ -52,23 +52,23 @@
               <th class="text-center px-5 font-bold">إجراءات</th>
             </tr>
           </thead>
-          <tbody id="global-targets-list" class="divide-y divide-slate-100"></tbody>
+          <tbody id="global-targets-list" class="divide-y divide-line"></tbody>
         </table>
       </div>
     </div>
 
-    <div class="bg-white border border-[#cfe0f5] rounded-2xl overflow-hidden shadow-[0_8px_20px_rgba(23,43,77,0.04)]">
-      <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center gap-2.5 bg-slate-50/60">
-        <h4 class="font-bold text-[#102a56] text-sm">تحليل المنتجات <span id="global-products-count" class="text-slate-400 font-semibold"></span></h4>
+    <div class="bg-white border border-line rounded-2xl overflow-hidden shadow-sm">
+      <div class="px-5 py-4 border-b border-line flex flex-wrap items-center gap-2.5 bg-soft/60">
+        <h4 class="font-bold text-ink text-sm">تحليل المنتجات <span id="global-products-count" class="text-muted font-semibold"></span></h4>
         <div class="ms-auto flex flex-wrap items-center gap-2">
-          <select id="global-country-filter" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+          <select id="global-country-filter" onchange="loadGlobalProducts()" class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="">🌍 كل الدول</option>
           </select>
-          <select id="global-keyword-filter" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+          <select id="global-keyword-filter" onchange="loadGlobalProducts()" class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="">🔤 كل الكلمات</option>
           </select>
           <select id="global-state-filter" onchange="loadGlobalProducts()" title="حالة المنتج بنفس قواعد بنك الجزائر"
-            class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+            class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="">🧭 كل الحالات</option>
             <option value="comeback,scaling,winner">⭐ الأقوى (🔁 🔥 ✅)</option>
             <option value="comeback">🔁 عاد بعد التوقف</option>
@@ -84,16 +84,16 @@
             <option value="ended">⏹️ متوقف</option>
           </select>
           <select id="global-dz-filter" onchange="loadGlobalProducts()" title="هل يبيعه متجر جزائري؟ (يُفحص تلقائياً كل يوم)"
-            class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+            class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="">🇩🇿 في الجزائر: الكل</option>
             <option value="none">✨ غير موجود في الجزائر</option>
             <option value="few">🟡 قليل (1–2 متجر)</option>
             <option value="many">🔴 منتشر (3 متاجر+)</option>
           </select>
-          <select id="global-store-filter" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+          <select id="global-store-filter" onchange="loadGlobalProducts()" class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="">كل المتاجر</option>
           </select>
-          <select id="global-sort" onchange="loadGlobalProducts()" class="bg-white border border-[#b7c9e2] rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+          <select id="global-sort" onchange="loadGlobalProducts()" class="bg-white border border-line rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink">
             <option value="opportunity">✨ الفرص أولاً</option>
             <option value="most_collated">الأكثر إعلانات</option>
             <option value="longest_running">الأطول تشغيلاً</option>
@@ -103,10 +103,10 @@
           <label class="text-[11px] font-bold text-slate-600 flex items-center gap-1">
             أدنى إعلانات
             <input id="global-min-ads" type="number" min="0" value="0" onchange="loadGlobalProducts()"
-              class="w-14 bg-[#f8fbff] border border-[#b7c9e2] rounded-lg px-2 py-1.5 text-center text-slate-800 font-bold">
+              class="w-14 bg-soft border border-line rounded-lg px-2 py-1.5 text-center text-ink font-bold">
           </label>
-          <a id="global-export" href="/api/global/products.csv" class="text-xs bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-lg px-3 py-1.5 border border-[#b7c9e2]">تصدير CSV</a>
-          <button onclick="loadGlobalProducts()" class="text-xs text-slate-600 hover:text-blue-600 font-bold">تحديث</button>
+          <a id="global-export" href="/api/global/products.csv" class="text-xs bg-white hover:bg-soft text-ink font-bold rounded-lg px-3 py-1.5 border border-line">تصدير CSV</a>
+          <button onclick="loadGlobalProducts()" class="text-xs text-slate-600 hover:text-brand-ink font-bold">تحديث</button>
         </div>
       </div>
       <div id="global-state-strip" class="px-5 py-3 flex flex-wrap gap-2"></div>
@@ -115,9 +115,9 @@
     <div id="global-products-grid" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
     <div class="flex justify-center">
       <button id="global-more" onclick="loadGlobalProducts(true)"
-        class="hidden text-sm bg-white hover:bg-[#eef6ff] text-[#174ea6] px-6 py-2.5 rounded-xl border border-[#cfe0f5] font-bold shadow-sm transition">تحميل المزيد</button>
+        class="hidden text-sm bg-white hover:bg-brand-soft text-brand-ink px-6 py-2.5 rounded-xl border border-line font-bold shadow-sm transition">تحميل المزيد</button>
     </div>
-    <p class="text-[11px] text-slate-500 px-1">
+    <p class="text-[11px] text-muted px-1">
       ملاحظة: تجميع المنتجات يعتمد على نفس المعلن + نفس رابط المنتج. إذا كان الرابط مجرد صفحة المتجر الرئيسية فقد ينقسم منتج واحد إلى أكثر من صف.
     </p>
   </section>

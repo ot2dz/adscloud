@@ -58,6 +58,67 @@ def _detect_scrape_input(raw: str) -> tuple[str, str]:
 MARKET_MAX_DAYS = 62
 
 
+@bp.route("/api/scrape/inspect", methods=["GET"])
+@admin_required
+def api_scrape_inspect():
+    """Identify one scrape input and return any known name, ads count, last scrape, and follow state."""
+    raw = (request.args.get("q") or "").strip()[:2000]
+    if not raw:
+        return jsonify({"ok": True, "kind": "", "value": ""})
+    kind, value = _detect_scrape_input(raw)
+    info = {"ok": True, "kind": kind, "value": value, "name": "", "ads_count": 0,
+            "last_scraped": "", "followed": False, "target_id": None}
+    p = db._ph()
+    if kind == "page" and value:
+        row = db._query_one(
+            f"SELECT MAX(page_name) AS n, COUNT(*) AS c, MAX(collected_at) AS last FROM meta_ads WHERE page_id = {p}",
+            (value,)) or {}
+        info["name"] = row.get("n") or ""
+        info["ads_count"] = int(row.get("c") or 0)
+        info["last_scraped"] = row.get("last") or ""
+        tgt = db._query_one(
+            f"SELECT id, label, last_scraped_at FROM targets WHERE type = 'page' AND target_value = {p} LIMIT 1",
+            (value,))
+        if tgt:
+            info["followed"] = True
+            info["target_id"] = tgt["id"]
+            if not info["name"]:
+                info["name"] = tgt.get("label") or ""
+            if tgt.get("last_scraped_at"):
+                info["last_scraped"] = max(info["last_scraped"], tgt["last_scraped_at"])
+    elif kind == "domain" and value:
+        row = db._query_one(
+            f"SELECT COUNT(*) AS c, MAX(collected_at) AS last FROM meta_ads WHERE store_domain = {p}",
+            (value,)) or {}
+        info["ads_count"] = int(row.get("c") or 0)
+        info["last_scraped"] = row.get("last") or ""
+        tgt = db._query_one(
+            f"SELECT id, label, last_scraped_at FROM targets WHERE type = 'domain' AND target_value = {p} LIMIT 1",
+            (value,))
+        if tgt:
+            info["followed"] = True
+            info["target_id"] = tgt["id"]
+            info["name"] = tgt.get("label") or ""
+            if tgt.get("last_scraped_at"):
+                info["last_scraped"] = max(info["last_scraped"], tgt["last_scraped_at"])
+    elif kind == "keyword" and value:
+        job = db._query_one(
+            f"SELECT finished_at, result_count FROM jobs WHERE LOWER(COALESCE(query, '')) = LOWER({p}) "
+            f"AND status = 'done' ORDER BY finished_at DESC LIMIT 1", (value,))
+        if job:
+            info["last_scraped"] = job.get("finished_at") or ""
+            info["ads_count"] = int(job.get("result_count") or 0)
+        tgt = db._query_one(
+            f"SELECT id, label, last_scraped_at FROM targets WHERE type = 'keyword' AND LOWER(target_value) = LOWER({p}) LIMIT 1",
+            (value,))
+        if tgt:
+            info["followed"] = True
+            info["target_id"] = tgt["id"]
+            if tgt.get("last_scraped_at"):
+                info["last_scraped"] = max(info["last_scraped"], tgt["last_scraped_at"])
+    return jsonify(info)
+
+
 @bp.route("/api/start", methods=["POST"])
 @admin_required
 def api_start():

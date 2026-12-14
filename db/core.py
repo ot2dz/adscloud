@@ -27,6 +27,9 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 # A storefront probe that failed (LightFunnels cooldown, CDN block) is retried
 # after this many minutes instead of the store's full interval.
 LF_RETRY_MINUTES = float(os.environ.get("SALES_PROBE_RETRY_MINUTES", "30") or 30)
+# Stores that ask for an SMS code at checkout (smart OTP) pass some attempts and
+# fail others, so they are retried on a long delay instead of being blocked.
+LF_OTP_RETRY_HOURS = float(os.environ.get("SALES_PROBE_OTP_RETRY_HOURS", "4") or 4)
 
 # Path override keeps tests (and side-by-side runs) off the production file.
 _SQLITE_PATH = (os.environ.get("META_ADS_SQLITE")
@@ -882,6 +885,18 @@ class Database:
         )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_category_items_item ON category_items (kind, item_id)")
+        # Phase 7: simple per-user alert rules (toggles) for Saved & Alerts view.
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_alert_rules (
+            user_id INTEGER PRIMARY KEY,
+            rule_saved_scaling INTEGER DEFAULT 1,
+            rule_store_new_product INTEGER DEFAULT 1,
+            rule_niche_winner INTEGER DEFAULT 0,
+            niche_slug TEXT DEFAULT '',
+            send_telegram INTEGER DEFAULT 1,
+            updated_at TEXT
+        )
+        """)
         # Product selling prices (DZD), read from the product page by the admin's
         # own browser (Chrome extension) or typed by hand. Never by the server.
         cur.execute("""
@@ -2156,10 +2171,14 @@ class Database:
                            price_state: str = "", found_via: str = "", pixel_network: bool = False,
                            platform: str = "", states: Optional[list[str]] = None,
                            country: str = "", dz_presence: str = "",
-                           profile: Optional[dict] = None) -> tuple[str, list]:
+                           profile: Optional[dict] = None,
+                           found_job_id: Optional[int] = None) -> tuple[str, list]:
         p = self._ph()
         where = []
         params: list = []
+        if found_job_id is not None:
+            where.append(f"found_job_id = {p}")
+            params.append(int(found_job_id))
 
         if found_via:
             where.append(f"found_via = {p}")
@@ -2340,7 +2359,8 @@ class Database:
                 price_state: str = "", found_via: str = "", pixel_network: bool = False,
                 platform: str = "", states: Optional[list[str]] = None,
                 country: str = "", dz_presence: str = "",
-                profile: Optional[dict] = None) -> list[dict]:
+                profile: Optional[dict] = None,
+                found_job_id: Optional[int] = None) -> list[dict]:
         p = self._ph()
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
@@ -2352,6 +2372,7 @@ class Database:
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
             states=states, country=country, dz_presence=dz_presence, profile=profile,
+            found_job_id=found_job_id,
         )
 
         order_map = {
@@ -2954,6 +2975,890 @@ class Database:
             a["price_status"] = r.get("status") or ""
             a["price_checked_at"] = r.get("checked_at") or ""
         return ads
+
+    def attach_sparklines(self, ads: list[dict], days: int = 10) -> list[dict]:
+        """Attach a daily active-ads sparkline (last ``days`` days) and distinct
+        stores count for each product card in one indexed query."""
+        keys = sorted({str(a.get("product_key") or "") for a in ads} - {""})
+        if not keys:
+            return ads
+        today = algeria_today()
+        day_strs = [(today - timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        first_day = day_strs[0]
+        today_s = today.isoformat()
+        by_key: dict[str, list[dict]] = {k: [] for k in keys}
+        p = self._ph()
+        for i in range(0, len(keys), 400):
+            chunk = keys[i:i + 400]
+            rows = self._query(
+                f"SELECT product_key, start_date, is_active, stopped_at, last_seen_active, store_domain "
+                f"FROM meta_ads WHERE product_key IN ({', '.join([p] * len(chunk))})",
+                tuple(chunk),
+            )
+            for r in rows:
+                pk = str(r.get("product_key") or "")
+                if pk in by_key:
+                    by_key[pk].append(r)
+
+        sparks: dict[str, list[int]] = {}
+        stores_map: dict[str, list[str]] = {}
+        for pk, rows in by_key.items():
+            counts = [0] * days
+            doms = set()
+            for r in rows:
+                dom = (r.get("store_domain") or "").strip().lower()
+                if dom:
+                    doms.add(dom)
+                st = str(r.get("start_date") or "")[:10]
+                if not st:
+                    continue
+                if r.get("is_active"):
+                    en = today_s
+                else:
+                    en = str(r.get("stopped_at") or r.get("last_seen_active") or st)[:10]
+                    if en < st:
+                        en = st
+                if en < first_day:
+                    continue
+                for idx, d in enumerate(day_strs):
+                    if st <= d <= en:
+                        counts[idx] += 1
+            sparks[pk] = counts
+            stores_map[pk] = sorted(doms)
+
+        for a in ads:
+            pk = str(a.get("product_key") or "")
+            if pk in sparks:
+                a["spark"] = sparks[pk]
+                doms = stores_map.get(pk) or []
+                a["stores_count"] = max(len(doms), 1 if a.get("store_domain") else 0)
+                a["store_domains"] = doms[:4]
+        return ads
+
+    def get_product_detail(self, ad_id: str, user_id: Optional[int] = None,
+                           days: int = 21) -> Optional[dict]:
+        """Rich product-level metrics for the Phase 4 detail modal:
+        store rank, 21-day daily series, 14-day delta, and all sellers."""
+        p = self._ph()
+        rows = self._query(f"SELECT * FROM meta_ads WHERE ad_id = {p} LIMIT 1", (str(ad_id),))
+        if not rows:
+            return None
+        ad = rows[0]
+        pk = str(ad.get("product_key") or "").strip()
+        today = algeria_today()
+        today_s = today.isoformat()
+        week_ago_s = (today - timedelta(days=7)).isoformat()
+
+        # 1. All ads for this product (or just this ad when ungrouped)
+        if pk:
+            clause, params = self._build_ads_filter(user_id=user_id, market=ad.get("market") or "dz")
+            joiner = " AND " if clause else "WHERE "
+            group_rows = self._query(
+                f"SELECT ad_id, page_id, page_name, store_domain, start_date, is_active, "
+                f"stopped_at, last_seen_active, days_active, collation_count, link_url, product_key "
+                f"FROM meta_ads {clause}{joiner}product_key = {p} "
+                f"ORDER BY is_active DESC, start_date ASC LIMIT 500",
+                tuple(params) + (pk,),
+            )
+            if not group_rows:
+                group_rows = [ad]
+        else:
+            group_rows = [ad]
+
+        # 2. Daily active-ads series (last `days` days) + 14d delta
+        day_strs = [(today - timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        first_day = day_strs[0]
+        daily_series = [0] * days
+        for r in group_rows:
+            st = str(r.get("start_date") or "")[:10]
+            if not st:
+                continue
+            if r.get("is_active"):
+                en = today_s
+            else:
+                en = str(r.get("stopped_at") or r.get("last_seen_active") or st)[:10]
+                if en < st:
+                    en = st
+            if en < first_day:
+                continue
+            for idx, d in enumerate(day_strs):
+                if st <= d <= en:
+                    daily_series[idx] += 1
+        active_today = daily_series[-1] if daily_series else 0
+        idx_14 = max(0, len(daily_series) - 15)
+        active_14d_ago = daily_series[idx_14] if daily_series else 0
+        delta_14d = active_today - active_14d_ago
+
+        # 3. Price from product_prices
+        price_dzd = None
+        price_source = ""
+        if pk:
+            pr = self._query(f"SELECT price, source FROM product_prices WHERE product_key = {p} LIMIT 1", (pk,))
+            if pr:
+                price_dzd = pr[0].get("price")
+                price_source = pr[0].get("source") or ""
+
+        # 4. Sellers breakdown (grouped by store_domain or page_id)
+        sellers_map: dict[str, dict] = {}
+        for r in group_rows:
+            dom = (r.get("store_domain") or "").strip().lower()
+            pid = str(r.get("page_id") or "").strip()
+            pname = (r.get("page_name") or "").strip()
+            skey = dom or pid or pname or "unknown"
+            st = str(r.get("start_date") or "")[:10]
+            days_a = int(r.get("days_active") or 0)
+            is_act = 1 if r.get("is_active") else 0
+            cur = sellers_map.get(skey)
+            if not cur:
+                sellers_map[skey] = {
+                    "store_domain": dom,
+                    "page_id": pid,
+                    "page_name": pname or dom or "متجر غير معروف",
+                    "ads_count": 1,
+                    "active_ads": is_act,
+                    "first_launch": st,
+                    "max_days": days_a,
+                    "price_dzd": price_dzd,
+                }
+            else:
+                cur["ads_count"] += 1
+                cur["active_ads"] += is_act
+                cur["max_days"] = max(cur["max_days"], days_a)
+                if st and (not cur["first_launch"] or st < cur["first_launch"]):
+                    cur["first_launch"] = st
+        sellers = list(sellers_map.values())
+        sellers.sort(key=lambda s: (s["first_launch"] or "9999-99-99", -s["active_ads"]))
+        new_sellers_7d = 0
+        for idx, s in enumerate(sellers):
+            s["is_first"] = (idx == 0 and len(sellers) > 1)
+            if s["first_launch"] and s["first_launch"] >= week_ago_s:
+                new_sellers_7d += 1
+            if s["active_ads"] >= 4 and s["max_days"] >= 7:
+                s["stage"] = "scaling"
+            elif s["active_ads"] >= 1 and s["max_days"] >= 14:
+                s["stage"] = "winner"
+            elif s["active_ads"] >= 1:
+                s["stage"] = "testing"
+            else:
+                s["stage"] = "ended"
+
+        # 5. Product rank inside its store (by active ads, total ads, max days)
+        store_rank = None
+        store_products_total = None
+        dom = (ad.get("store_domain") or "").strip().lower()
+        pid = str(ad.get("page_id") or "").strip()
+        if pk and (dom or pid):
+            if dom:
+                s_rows = self._query(
+                    f"SELECT product_key, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS act, "
+                    f"COUNT(*) AS cnt, MAX(days_active) AS md "
+                    f"FROM meta_ads WHERE LOWER(store_domain) = {p} AND product_key IS NOT NULL AND product_key <> '' "
+                    f"GROUP BY product_key ORDER BY act DESC, cnt DESC, md DESC",
+                    (dom,),
+                )
+            else:
+                s_rows = self._query(
+                    f"SELECT product_key, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS act, "
+                    f"COUNT(*) AS cnt, MAX(days_active) AS md "
+                    f"FROM meta_ads WHERE page_id = {p} AND product_key IS NOT NULL AND product_key <> '' "
+                    f"GROUP BY product_key ORDER BY act DESC, cnt DESC, md DESC",
+                    (pid,),
+                )
+            store_products_total = len(s_rows)
+            for idx, sr in enumerate(s_rows, 1):
+                if str(sr.get("product_key") or "") == pk:
+                    store_rank = idx
+                    break
+
+        # 6. Entry window calculation from stores count + weekly entrants
+        n_sellers = max(len(sellers), 1)
+        if n_sellers <= 2:
+            window_pct = 18
+        elif n_sellers <= 5:
+            window_pct = 38 + (n_sellers - 3) * 6
+        elif n_sellers <= 9:
+            window_pct = 62 + (n_sellers - 6) * 6
+        else:
+            window_pct = 90
+        if new_sellers_7d >= 2:
+            window_pct = min(96, window_pct + 10)
+
+        return {
+            "ad_id": str(ad_id),
+            "product_key": pk,
+            "daily_series": daily_series,
+            "delta_14d": delta_14d,
+            "store_rank": store_rank,
+            "store_products_total": store_products_total,
+            "sellers": sellers,
+            "sellers_count": n_sellers,
+            "new_sellers_7d": new_sellers_7d,
+            "window_pct": window_pct,
+            "price_dzd": price_dzd,
+            "price_source": price_source,
+            "total_ads": len(group_rows),
+            "active_ads": sum(1 for r in group_rows if r.get("is_active")),
+            "total_copies": sum(max(1, int(r.get("collation_count") or 1)) for r in group_rows),
+        }
+
+    def get_home_summary(self, user_id: Optional[int] = None,
+                         include_admin: bool = False) -> dict:
+        """Data for the Phase 5 Home screen: 4 market KPIs, scaling/comeback
+        product rows, growing stores with 10-day sparklines, and admin strip."""
+        p = self._ph()
+        today = algeria_today()
+        today_s = today.isoformat()
+        week_ago_s = (today - timedelta(days=7)).isoformat()
+        clause, params = self._build_ads_filter(stores_only=True, user_id=user_id, market="dz")
+        joiner = " AND " if clause else "WHERE "
+
+        # 1. Active / total ads & new stores in last 7 days
+        agg = self._query(
+            f"SELECT COUNT(*) AS total_ads, "
+            f"SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_ads "
+            f"FROM meta_ads {clause}",
+            tuple(params),
+        )
+        total_ads = int((agg[0].get("total_ads") or 0) if agg else 0)
+        active_ads = int((agg[0].get("active_ads") or 0) if agg else 0)
+
+        new_stores_rows = self._query(
+            f"SELECT COUNT(*) AS n FROM ("
+            f"  SELECT LOWER(store_domain) AS d, MIN(COALESCE(first_seen, collected_at, start_date)) AS fs "
+            f"  FROM meta_ads {clause}{joiner}store_domain IS NOT NULL AND store_domain <> '' "
+            f"  GROUP BY LOWER(store_domain)"
+            f") t WHERE SUBSTR(COALESCE(fs, ''), 1, 10) >= {p}",
+            tuple(params) + (week_ago_s,),
+        )
+        new_stores_7d = int((new_stores_rows[0].get("n") or 0) if new_stores_rows else 0)
+
+        # 2. Scaling (green) & Comeback (blue) product groups
+        green_states = ["scaling", "winner", "passed"]
+        blue_states = ["comeback", "paused"]
+        scaling_count = self.count_ad_groups(stores_only=True, user_id=user_id, states=green_states)
+        comeback_count = self.count_ad_groups(stores_only=True, user_id=user_id, states=blue_states)
+
+        scaling_rows = self.get_ad_groups(
+            limit=3, offset=0, sort_by="hunter", stores_only=True,
+            user_id=user_id, states=green_states,
+        )
+        scaling_fallback = False
+        if not scaling_rows:
+            scaling_rows = self.get_ad_groups(
+                limit=3, offset=0, sort_by="hunter", stores_only=True,
+                user_id=user_id, active_only=True,
+            )
+            scaling_fallback = bool(scaling_rows)
+
+        comeback_rows = self.get_ad_groups(
+            limit=3, offset=0, sort_by="hunter", stores_only=True,
+            user_id=user_id, states=blue_states,
+        )
+
+        # 3. Growing stores (top 3 by active ads + 10-day sparkline)
+        store_rows = self._query(
+            f"SELECT LOWER(store_domain) AS store_domain, "
+            f"MAX(page_name) AS page_name, "
+            f"COUNT(DISTINCT COALESCE(NULLIF(product_key, ''), ad_id)) AS products_count, "
+            f"SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_ads, "
+            f"COUNT(*) AS total_ads, "
+            f"MAX(days_active) AS max_days, "
+            f"MIN(start_date) AS first_launch "
+            f"FROM meta_ads {clause}{joiner}store_domain IS NOT NULL AND store_domain <> '' "
+            f"GROUP BY LOWER(store_domain) "
+            f"ORDER BY active_ads DESC, products_count DESC, total_ads DESC LIMIT 3",
+            tuple(params),
+        )
+        growing_stores = []
+        day_strs = [(today - timedelta(days=9 - i)).isoformat() for i in range(10)]
+        first_day = day_strs[0]
+        for sr in store_rows:
+            dom = sr.get("store_domain") or ""
+            ad_rows = self._query(
+                f"SELECT start_date, is_active, stopped_at, last_seen_active, days_active "
+                f"FROM meta_ads WHERE LOWER(store_domain) = {p} LIMIT 300",
+                (dom,),
+            )
+            spark = [0] * 10
+            for ar in ad_rows:
+                st = str(ar.get("start_date") or "")[:10]
+                if not st:
+                    continue
+                en = today_s if ar.get("is_active") else str(ar.get("stopped_at") or ar.get("last_seen_active") or st)[:10]
+                if en < st:
+                    en = st
+                if en < first_day:
+                    continue
+                for idx, d in enumerate(day_strs):
+                    if st <= d <= en:
+                        spark[idx] += 1
+            start_v = spark[2] if len(spark) > 2 else 0
+            end_v = spark[-1] if spark else 0
+            if start_v > 0:
+                growth_pct = round(((end_v - start_v) / start_v) * 100)
+            elif end_v > 0:
+                growth_pct = 100
+            else:
+                growth_pct = 0
+            max_days = int(sr.get("max_days") or 0)
+            is_new = bool(sr.get("first_launch") and str(sr.get("first_launch"))[:10] >= week_ago_s)
+            growing_stores.append({
+                "store_domain": dom,
+                "page_name": sr.get("page_name") or dom,
+                "products_count": int(sr.get("products_count") or 0),
+                "active_ads": int(sr.get("active_ads") or 0),
+                "total_ads": int(sr.get("total_ads") or 0),
+                "max_days": max_days,
+                "spark": spark,
+                "growth_pct": growth_pct,
+                "stage": "new" if is_new else ("growing" if growth_pct > 0 else "active"),
+            })
+
+        out = {
+            "pulse": {
+                "scaling_count": scaling_count,
+                "comeback_count": comeback_count,
+                "new_stores_7d": new_stores_7d,
+                "active_ads": active_ads,
+                "total_ads": total_ads,
+            },
+            "scaling_products": scaling_rows,
+            "scaling_fallback": scaling_fallback,
+            "comeback_products": comeback_rows,
+            "growing_stores": growing_stores,
+        }
+
+        if include_admin:
+            q_rows = self._query("SELECT COUNT(*) AS n FROM jobs WHERE status = 'pending'")
+            queued = int((q_rows[0].get("n") or 0) if q_rows else 0)
+            new_today_rows = self._query(
+                f"SELECT COUNT(*) AS n FROM meta_ads WHERE SUBSTR(COALESCE(first_seen, collected_at, ''), 1, 10) = {p}",
+                (today_s,),
+            )
+            new_today = int((new_today_rows[0].get("n") or 0) if new_today_rows else 0)
+            err_rows = self._query(
+                "SELECT id, query, error, finished_at, created_at FROM jobs "
+                "WHERE status = 'failed' AND error IS NOT NULL AND error <> '' "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            last_err = None
+            if err_rows:
+                er = err_rows[0]
+                last_err = {
+                    "id": er.get("id"),
+                    "query": er.get("query") or "",
+                    "error": str(er.get("error") or "")[:160],
+                    "at": er.get("finished_at") or er.get("created_at") or "",
+                }
+            out["admin"] = {
+                "queued_jobs": queued,
+                "new_ads_today": new_today,
+                "last_error": last_err,
+            }
+
+        return out
+
+    # ── Phase 6: Simplified Competitors (stores overview + store profile) ──
+    def _store_spark_points(self, ad_rows: list[dict], days: int, points: int = 10) -> tuple[list[int], list[str]]:
+        """Sample active-ad counts across ``days`` into ``points`` evenly spaced dates."""
+        today = algeria_today()
+        today_s = today.isoformat()
+        days = max(2, int(days or 30))
+        points = max(2, min(int(points or 10), days))
+        if points >= days:
+            day_strs = [(today - timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        else:
+            step = (days - 1) / (points - 1)
+            day_strs = [(today - timedelta(days=round((days - 1) - i * step))).isoformat() for i in range(points)]
+        first_day = day_strs[0]
+        counts = [0] * len(day_strs)
+        for ar in ad_rows:
+            st = str(ar.get("start_date") or ar.get("first_seen") or "")[:10]
+            if not st:
+                continue
+            en = today_s if ar.get("is_active") else str(ar.get("stopped_at") or ar.get("last_seen_active") or st)[:10]
+            if en < st:
+                en = st
+            if en < first_day:
+                continue
+            for idx, d in enumerate(day_strs):
+                if st <= d <= en:
+                    counts[idx] += 1
+        return counts, day_strs
+
+    def list_competitor_stores(self, days: int = 30, search: str = "",
+                               niche: str = "", status: str = "",
+                               user_id: Optional[int] = None,
+                               limit: int = 60) -> dict:
+        """Store-level competitor table for Phase 6 with status, trend sparkline,
+        hero product hint, niche, and whether the user already follows the store."""
+        p = self._ph()
+        days = int(days) if int(days or 30) in (7, 30, 90) else 30
+        today = algeria_today()
+        period_start_s = (today - timedelta(days=days)).isoformat()
+        week_ago_s = (today - timedelta(days=7)).isoformat()
+        two_weeks_ago_s = (today - timedelta(days=14)).isoformat()
+
+        clause, params = self._build_ads_filter(stores_only=True, user_id=user_id, market="dz")
+        joiner = " AND " if clause else "WHERE "
+        extra_cond = ""
+        extra_params: list = []
+        s_clean = (search or "").strip().lower()
+        if s_clean:
+            like = f"%{s_clean}%"
+            extra_cond = f" AND (LOWER(store_domain) LIKE {p} OR LOWER(page_name) LIKE {p} OR LOWER(body) LIKE {p})"
+            extra_params.extend([like, like, like])
+
+        rows = self._query(
+            f"SELECT LOWER(store_domain) AS store_domain, "
+            f"MAX(page_name) AS page_name, "
+            f"MAX(page_id) AS page_id, "
+            f"COUNT(*) AS total_ads, "
+            f"SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_ads, "
+            f"COUNT(DISTINCT COALESCE(NULLIF(product_key, ''), ad_id)) AS products_count, "
+            f"SUM(CASE WHEN SUBSTR(COALESCE(start_date, first_seen, ''), 1, 10) >= {p} THEN 1 ELSE 0 END) AS new_ads_period, "
+            f"SUM(CASE WHEN SUBSTR(COALESCE(start_date, first_seen, ''), 1, 10) >= {p} THEN 1 ELSE 0 END) AS new_ads_7d, "
+            f"MAX(days_active) AS max_days, "
+            f"MIN(COALESCE(NULLIF(start_date, ''), first_seen)) AS first_launch, "
+            f"MAX(COALESCE(NULLIF(start_date, ''), first_seen)) AS last_launch "
+            f"FROM meta_ads {clause}{joiner}store_domain IS NOT NULL AND store_domain <> ''{extra_cond} "
+            f"GROUP BY LOWER(store_domain) "
+            f"ORDER BY active_ads DESC, new_ads_period DESC, total_ads DESC LIMIT {p}",
+            (period_start_s, week_ago_s) + tuple(params) + tuple(extra_params) + (max(1, min(int(limit or 60), 200)),),
+        )
+
+        # Followed targets map (by domain or page_id) for the current scope
+        tracked_by_domain: dict[str, int] = {}
+        tracked_by_page: dict[str, int] = {}
+        for t in self.list_competitors(user_id=user_id):
+            tt = str(t.get("type") or "").lower()
+            tv = str(t.get("target_value") or "").strip().lower()
+            if tv.startswith("www."):
+                tv = tv[4:]
+            if tt == "domain" and tv:
+                tracked_by_domain[tv] = int(t["id"])
+            elif tt == "page" and tv:
+                tracked_by_page[tv] = int(t["id"])
+
+        doms = [r["store_domain"] for r in rows if r.get("store_domain")]
+        niches_by_dom: dict[str, dict] = {}
+        all_niches: dict[str, str] = {}
+        hero_by_dom: dict[str, dict] = {}
+        ads_by_dom: dict[str, list[dict]] = {}
+
+        if doms:
+            ph_list = ", ".join([p] * len(doms))
+            # Top niche per store
+            n_rows = self._query(
+                f"SELECT LOWER(m.store_domain) AS d, n.slug, n.name_ar, COUNT(*) AS c "
+                f"FROM meta_ads m JOIN ad_niches an ON an.ad_id = m.ad_id "
+                f"JOIN niches n ON n.id = an.niche_id "
+                f"WHERE LOWER(m.store_domain) IN ({ph_list}) "
+                f"GROUP BY LOWER(m.store_domain), n.slug, n.name_ar "
+                f"ORDER BY c DESC",
+                tuple(doms),
+            )
+            for nr in n_rows:
+                d = nr["d"]
+                slug = nr.get("slug") or ""
+                name_ar = nr.get("name_ar") or slug
+                if slug:
+                    all_niches[slug] = name_ar
+                if d not in niches_by_dom and slug:
+                    niches_by_dom[d] = {"slug": slug, "name": name_ar}
+
+            # Ads for sparkline + hero product hint
+            a_rows = self._query(
+                f"SELECT LOWER(store_domain) AS d, ad_id, body, link_url, start_date, first_seen, "
+                f"is_active, stopped_at, last_seen_active, days_active, collation_count, product_key "
+                f"FROM meta_ads WHERE LOWER(store_domain) IN ({ph_list}) "
+                f"ORDER BY is_active DESC, days_active DESC, collation_count DESC",
+                tuple(doms),
+            )
+            for ar in a_rows:
+                d = ar["d"]
+                ads_by_dom.setdefault(d, []).append(ar)
+                if d not in hero_by_dom:
+                    body = str(ar.get("body") or "").strip()
+                    first_line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+                    hero_by_dom[d] = {
+                        "ad_id": ar.get("ad_id") or "",
+                        "title": first_line[:60],
+                        "days": int(ar.get("days_active") or 0),
+                    }
+
+        items = []
+        niche_f = (niche or "").strip().lower()
+        status_f = (status or "").strip().lower()
+
+        for r in rows:
+            dom = r["store_domain"]
+            ad_rows = ads_by_dom.get(dom, [])
+            spark, _ = self._store_spark_points(ad_rows, days=days, points=10)
+            start_v = spark[0] if spark else 0
+            mid_v = spark[len(spark) // 3] if len(spark) >= 3 else start_v
+            end_v = spark[-1] if spark else 0
+            base_v = start_v if start_v > 0 else mid_v
+            if base_v > 0:
+                growth_pct = round(((end_v - base_v) / base_v) * 100)
+            elif end_v > 0:
+                growth_pct = 100
+            else:
+                growth_pct = 0
+
+            active_ads = int(r.get("active_ads") or 0)
+            total_ads = int(r.get("total_ads") or 0)
+            products_count = int(r.get("products_count") or 0)
+            new_ads_period = int(r.get("new_ads_period") or 0)
+            new_ads_7d = int(r.get("new_ads_7d") or 0)
+            max_days = int(r.get("max_days") or 0)
+            first_launch = str(r.get("first_launch") or "")[:10]
+            is_new = bool(first_launch and first_launch >= two_weeks_ago_s and max_days <= 14)
+
+            if active_ads == 0 or (growth_pct <= -25 and total_ads >= 2):
+                st_code = "falling"
+            elif is_new:
+                st_code = "new"
+            elif growth_pct >= 30 and active_ads >= 3:
+                st_code = "fast_growing"
+            elif growth_pct > 0:
+                st_code = "growing"
+            else:
+                st_code = "steady"
+
+            n_info = niches_by_dom.get(dom) or {"slug": "", "name": ""}
+            if niche_f and n_info["slug"].lower() != niche_f:
+                continue
+            if status_f:
+                if status_f == "growing" and st_code not in ("fast_growing", "growing"):
+                    continue
+                elif status_f != "growing" and st_code != status_f:
+                    continue
+
+            pid = str(r.get("page_id") or "").strip().lower()
+            dom_clean = dom[4:] if dom.startswith("www.") else dom
+            target_id = tracked_by_domain.get(dom_clean) or tracked_by_page.get(pid)
+            hero = hero_by_dom.get(dom) or {}
+
+            items.append({
+                "store_domain": dom,
+                "page_name": r.get("page_name") or dom,
+                "page_id": r.get("page_id") or "",
+                "niche_slug": n_info["slug"],
+                "niche_name": n_info["name"],
+                "status": st_code,
+                "active_ads": active_ads,
+                "total_ads": total_ads,
+                "products_count": products_count,
+                "new_ads_period": new_ads_period,
+                "new_ads_7d": new_ads_7d,
+                "max_days": max_days,
+                "first_launch": first_launch,
+                "last_launch": str(r.get("last_launch") or "")[:10],
+                "spark": spark,
+                "growth_pct": growth_pct,
+                "hero_title": hero.get("title") or "",
+                "hero_days": hero.get("days") or 0,
+                "tracked": target_id is not None,
+                "target_id": target_id,
+            })
+
+        return {
+            "days": days,
+            "total": len(items),
+            "stores": items,
+            "niches": [{"slug": k, "name": v} for k, v in sorted(all_niches.items(), key=lambda kv: kv[1])],
+        }
+
+    def get_competitor_store_profile(self, domain: str, days: int = 30,
+                                     user_id: Optional[int] = None) -> Optional[dict]:
+        """Detailed Phase 6 store profile: 4 KPIs, activity timeline, and
+        hero / comeback / failed product cards (full ad-group objects)."""
+        dom = (domain or "").strip().lower()
+        if dom.startswith("www."):
+            dom = dom[4:]
+        if not dom:
+            return None
+        p = self._ph()
+        days = int(days) if int(days or 30) in (7, 30, 90) else 30
+        today = algeria_today()
+        period_start_s = (today - timedelta(days=days)).isoformat()
+        week_ago_s = (today - timedelta(days=7)).isoformat()
+
+        ad_rows = self._query(
+            f"SELECT ad_id, page_name, page_id, start_date, first_seen, is_active, "
+            f"stopped_at, last_seen_active, days_active, collected_at "
+            f"FROM meta_ads WHERE LOWER(store_domain) IN ({p}, {p}) "
+            f"AND (market IS NULL OR market = 'dz') ORDER BY start_date DESC",
+            (dom, "www." + dom),
+        )
+        if not ad_rows:
+            return None
+
+        active_ads = sum(1 for r in ad_rows if r.get("is_active"))
+        total_ads = len(ad_rows)
+        new_ads_7d = sum(1 for r in ad_rows if str(r.get("start_date") or r.get("first_seen") or "")[:10] >= week_ago_s)
+        new_ads_period = sum(1 for r in ad_rows if str(r.get("start_date") or r.get("first_seen") or "")[:10] >= period_start_s)
+
+        # Publish cadence (hours between launches in period, else across all ads)
+        launch_dates = sorted({
+            str(r.get("start_date") or r.get("first_seen") or "")[:10]
+            for r in ad_rows if str(r.get("start_date") or r.get("first_seen") or "")[:10]
+        })
+        last_launch = launch_dates[-1] if launch_dates else ""
+        last_launch_days_ago = None
+        if last_launch:
+            try:
+                last_launch_days_ago = max(0, (today - date.fromisoformat(last_launch)).days)
+            except ValueError:
+                last_launch_days_ago = None
+
+        cadence_hours = None
+        if new_ads_period >= 2:
+            cadence_hours = round((days * 24.0) / new_ads_period, 1)
+        elif total_ads >= 2 and len(launch_dates) >= 2:
+            try:
+                span_days = max(1, (date.fromisoformat(launch_dates[-1]) - date.fromisoformat(launch_dates[0])).days)
+                cadence_hours = round((span_days * 24.0) / total_ads, 1)
+            except ValueError:
+                cadence_hours = None
+
+        # Timeline points for the selected window
+        timeline_pts, timeline_dates = self._store_spark_points(ad_rows, days=days, points=min(days, 24))
+
+        # Product groups for this store (full objects so clicking opens Phase 4 modal!)
+        groups = self.get_ad_groups(
+            limit=30, offset=0, sort_by="hunter",
+            stores_only=False, user_id=user_id, store_domain=dom,
+        )
+        products_count = len(groups) or 1
+
+        def _stage(g_ad: dict) -> str:
+            st = (g_ad.get("group") or {}).get("state") or {}
+            return str(st.get("code") or g_ad.get("state_code") or "").lower()
+
+        winning_states = {"scaling", "winner", "passed"}
+        comeback_states = {"comeback", "paused"}
+        failed_states = {"failed", "ended"}
+
+        winning_count = sum(1 for g_ad in groups if _stage(g_ad) in winning_states)
+        hero = next((g_ad for g_ad in groups if g_ad.get("is_active") or (g_ad.get("group") or {}).get("active", 0) > 0), None)
+        if not hero and groups:
+            hero = groups[0]
+
+        used_ids = {str(hero.get("ad_id"))} if hero else set()
+        comeback = next((g_ad for g_ad in groups if _stage(g_ad) in comeback_states and str(g_ad.get("ad_id")) not in used_ids), None)
+        if comeback:
+            used_ids.add(str(comeback.get("ad_id")))
+        failed = next((g_ad for g_ad in groups if (_stage(g_ad) in failed_states or not (g_ad.get("group") or {}).get("active", 0)) and str(g_ad.get("ad_id")) not in used_ids), None)
+        if failed:
+            used_ids.add(str(failed.get("ad_id")))
+        others = [g_ad for g_ad in groups if str(g_ad.get("ad_id")) not in used_ids][:4]
+
+        # Check if followed
+        target_id = None
+        page_id = str(ad_rows[0].get("page_id") or "")
+        for t in self.list_competitors(user_id=user_id):
+            tt = str(t.get("type") or "").lower()
+            tv = str(t.get("target_value") or "").strip().lower()
+            if tv.startswith("www."):
+                tv = tv[4:]
+            if (tt == "domain" and tv == dom) or (tt == "page" and page_id and tv == page_id.lower()):
+                target_id = int(t["id"])
+                break
+
+        return {
+            "store_domain": dom,
+            "page_name": ad_rows[0].get("page_name") or dom,
+            "page_id": page_id,
+            "tracked": target_id is not None,
+            "target_id": target_id,
+            "days": days,
+            "kpis": {
+                "active_ads": active_ads,
+                "total_ads": total_ads,
+                "new_ads_7d": new_ads_7d,
+                "products_count": products_count,
+                "winning_products_count": winning_count,
+                "new_ads_period": new_ads_period,
+                "cadence_hours": cadence_hours,
+                "last_launch": last_launch,
+                "last_launch_days_ago": last_launch_days_ago,
+            },
+            "timeline": {
+                "points": timeline_pts,
+                "dates": timeline_dates,
+                "max_active": max(timeline_pts) if timeline_pts else 0,
+            },
+            "featured": {
+                "hero": hero,
+                "comeback": comeback,
+                "failed": failed,
+                "others": others,
+            },
+        }
+
+    # ── Phase 7: Saved & Alert Rules ──────────────────────────────────────
+    def get_alert_rules(self, user_id: int) -> dict:
+        p = self._ph()
+        row = self._query_one(
+            f"SELECT rule_saved_scaling, rule_store_new_product, rule_niche_winner, "
+            f"niche_slug, send_telegram, updated_at FROM user_alert_rules WHERE user_id = {p}",
+            (int(user_id),),
+        )
+        s = self.get_settings()
+        tg_ok = bool((s.get("telegram_token") or "").strip() and (s.get("telegram_chat_id") or "").strip())
+        if not row:
+            return {
+                "rule_saved_scaling": True,
+                "rule_store_new_product": True,
+                "rule_niche_winner": False,
+                "niche_slug": "",
+                "send_telegram": tg_ok,
+                "telegram_configured": tg_ok,
+                "updated_at": "",
+            }
+        return {
+            "rule_saved_scaling": bool(row.get("rule_saved_scaling")),
+            "rule_store_new_product": bool(row.get("rule_store_new_product")),
+            "rule_niche_winner": bool(row.get("rule_niche_winner")),
+            "niche_slug": str(row.get("niche_slug") or ""),
+            "send_telegram": bool(row.get("send_telegram")),
+            "telegram_configured": tg_ok,
+            "updated_at": str(row.get("updated_at") or ""),
+        }
+
+    def save_alert_rules(self, user_id: int, cfg: dict) -> dict:
+        p = self._ph()
+        cur = self.get_alert_rules(user_id)
+        r_scaling = 1 if bool(cfg.get("rule_saved_scaling", cur["rule_saved_scaling"])) else 0
+        r_store = 1 if bool(cfg.get("rule_store_new_product", cur["rule_store_new_product"])) else 0
+        r_niche = 1 if bool(cfg.get("rule_niche_winner", cur["rule_niche_winner"])) else 0
+        niche_slug = str(cfg.get("niche_slug", cur["niche_slug"]) or "").strip()[:80]
+        send_tg = 1 if bool(cfg.get("send_telegram", cur["send_telegram"])) else 0
+        now = _now()
+        existing = self._query_one(
+            f"SELECT user_id FROM user_alert_rules WHERE user_id = {p}", (int(user_id),)
+        )
+        if existing:
+            self._execute(
+                f"UPDATE user_alert_rules SET rule_saved_scaling={p}, rule_store_new_product={p}, "
+                f"rule_niche_winner={p}, niche_slug={p}, send_telegram={p}, updated_at={p} "
+                f"WHERE user_id={p}",
+                (r_scaling, r_store, r_niche, niche_slug, send_tg, now, int(user_id)),
+            )
+        else:
+            self._execute(
+                f"INSERT INTO user_alert_rules (user_id, rule_saved_scaling, rule_store_new_product, "
+                f"rule_niche_winner, niche_slug, send_telegram, updated_at) "
+                f"VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p})",
+                (int(user_id), r_scaling, r_store, r_niche, niche_slug, send_tg, now),
+            )
+        return self.get_alert_rules(user_id)
+
+    def get_saved_overview(self, user_id: int, scope_user_id: Optional[int] = None) -> dict:
+        """Unified Phase 7 payload: folders (categories), saved products (enriched
+        for Phase 3/4 cards), followed competitors, recent alerts feed, and alert rules."""
+        import notify as _notify
+        p = self._ph()
+        cats = self.list_categories(int(user_id))
+        cat_items = cats.get("items") or {}
+
+        # Saved winning products
+        win_rows = self.list_winning_products(user_id=scope_user_id)
+        products_out = []
+        pkeys = []
+        for w in win_rows:
+            wid = int(w["id"])
+            pk = str(w.get("product_key") or "")
+            if pk:
+                pkeys.append(pk)
+            rep_ad = None
+            if w.get("ad_id"):
+                ad_rows = self._query(
+                    f"SELECT * FROM meta_ads WHERE ad_id = {p} LIMIT 1", (str(w["ad_id"]),)
+                )
+                if ad_rows:
+                    rep_ad = dict(ad_rows[0])
+            w_copy = dict(w)
+            w_copy["category_ids"] = cat_items.get(f"winning:{wid}", [])
+            if rep_ad:
+                w_copy["ad"] = rep_ad
+            products_out.append(w_copy)
+
+        # Followed competitors
+        comp_rows = self.list_competitors(user_id=scope_user_id)
+        comps_out = []
+        target_domains = []
+        for c in comp_rows:
+            cid = int(c["id"])
+            c_copy = dict(c)
+            c_copy["category_ids"] = cat_items.get(f"target:{cid}", [])
+            if str(c.get("type") or "").lower() == "domain" and c.get("target_value"):
+                target_domains.append(str(c["target_value"]).strip().lower())
+            comps_out.append(c_copy)
+
+        # Recent alerts feed: combine Telegram alert log + recent ad_events on saved/watched items
+        alerts = []
+        for al in (_notify.alert_log(self) or [])[:8]:
+            alerts.append({
+                "kind": str(al.get("kind") or "telegram"),
+                "title": str(al.get("title") or "تنبيه تيليغرام"),
+                "at": str(al.get("at") or ""),
+                "ok": bool(al.get("ok", True)),
+                "source": "telegram",
+            })
+
+        ev_where = []
+        ev_params: list = []
+        if pkeys:
+            ev_where.append(f"product_key IN ({', '.join([p] * len(pkeys))})")
+            ev_params.extend(pkeys)
+        if target_domains:
+            ev_where.append(f"LOWER(store_domain) IN ({', '.join([p] * len(target_domains))})")
+            ev_params.extend(target_domains)
+        if ev_where:
+            ev_rows = self._query(
+                f"SELECT event, event_at, page_name, store_domain, ad_id, body "
+                f"FROM ad_events WHERE ({' OR '.join(ev_where)}) "
+                f"ORDER BY event_at DESC LIMIT 12",
+                tuple(ev_params),
+            )
+            for er in ev_rows:
+                ev_type = str(er.get("event") or "")
+                who = er.get("store_domain") or er.get("page_name") or "متجر"
+                snippet = str(er.get("body") or "").strip().splitlines()
+                prod_hint = snippet[0][:40] if snippet else ""
+                if ev_type == "stopped":
+                    title = f"{who} حبس إعلان" + (f" ({prod_hint})" if prod_hint else "")
+                elif ev_type == "resumed":
+                    title = f"{who} رجع إعلان بعد توقف" + (f" ({prod_hint})" if prod_hint else "")
+                else:
+                    title = f"{who} أطلق إعلان جديد" + (f" ({prod_hint})" if prod_hint else "")
+                alerts.append({
+                    "kind": ev_type or "launched",
+                    "title": title,
+                    "at": str(er.get("event_at") or ""),
+                    "ad_id": str(er.get("ad_id") or ""),
+                    "store_domain": str(er.get("store_domain") or ""),
+                    "source": "event",
+                })
+
+        alerts.sort(key=lambda x: str(x.get("at") or ""), reverse=True)
+
+        niches = self._query(
+            "SELECT slug, name_ar FROM niches WHERE enabled = 1 ORDER BY name_ar ASC"
+        )
+
+        return {
+            "folders": cats.get("categories") or [],
+            "items_map": cat_items,
+            "products": products_out,
+            "competitors": comps_out,
+            "alerts": alerts[:15],
+            "rules": self.get_alert_rules(int(user_id)),
+            "niches": [{"slug": r["slug"], "name": r["name_ar"] or r["slug"]} for r in niches],
+        }
 
     # ── product groups (same advertiser + same product) ───────────────────
     _GROUP_ORDER = {
@@ -3647,7 +4552,8 @@ class Database:
                   price_min: int = 0, price_max: int = 0, price_state: str = "",
                   found_via: str = "", pixel_network: bool = False, platform: str = "",
                   states: Optional[list[str]] = None, country: str = "",
-                  dz_presence: str = "", profile: Optional[dict] = None) -> int:
+                  dz_presence: str = "", profile: Optional[dict] = None,
+                  found_job_id: Optional[int] = None) -> int:
         clause, params = self._build_ads_filter(
             search=search, stores_only=stores_only, query=query,
             store_domain=store_domain, page_id=page_id, preset=preset,
@@ -3658,6 +4564,7 @@ class Database:
             price_min=price_min, price_max=price_max, price_state=price_state,
             found_via=found_via, pixel_network=pixel_network, platform=platform,
             states=states, country=country, dz_presence=dz_presence, profile=profile,
+            found_job_id=found_job_id,
         )
         filters = dict(search=search, stores_only=stores_only, query=query,
                        store_domain=store_domain, page_id=page_id, preset=preset,
@@ -5967,7 +6874,10 @@ class Database:
             if last is not None and last.tzinfo is None:
                 last = last.replace(tzinfo=timezone.utc)
             hours = float(s.get("interval_hours") or 12.0)
-            if (s.get("last_probe_status") or "") not in ("", "ok", "running"):
+            status = s.get("last_probe_status") or ""
+            if status == "otp":
+                hours = min(hours, LF_OTP_RETRY_HOURS)
+            elif status not in ("", "ok", "running"):
                 hours = min(hours, LF_RETRY_MINUTES / 60.0)
             if last is None or (now - last).total_seconds() >= hours * 3600:
                 due.append(s)

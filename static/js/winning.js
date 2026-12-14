@@ -102,7 +102,7 @@ function renderWinning() {
   const list = winProducts.filter(p => (!stage || p.stage === stage)
     && (typeof catMatches !== 'function' || catMatches('winning', p.id)));
   if (!list.length) {
-    el.innerHTML = `<div class="md:col-span-2 bg-white border border-dashed border-[#cfe0f5] rounded-2xl p-8 text-center text-slate-500 text-sm font-semibold">
+    el.innerHTML = `<div class="md:col-span-2 bg-white border border-dashed border-line rounded-2xl p-8 text-center text-slate-500 text-sm font-semibold">
       ${winProducts.length ? 'لا منتجات بهذه الحالة أو هذا التصنيف.' : 'لا منتجات رابحة بعد. اضغط ☆ في بطاقة أي إعلان في بنك الإعلانات لحفظ منتجه هنا.'}</div>`;
     return;
   }
@@ -128,7 +128,7 @@ function winCardHtml(p) {
       </div>
       <div class="min-w-0 flex-1 space-y-1">
         <div class="flex items-center justify-between gap-2">
-          <h3 class="font-bold text-[15px] text-[#102a56] truncate" title="${title}">${title}</h3>
+          <h3 class="font-bold text-[15px] text-ink truncate" title="${title}">${title}</h3>
           ${active
             ? `<span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">🟢 نشط · ${p.active_ads}</span>`
             : `<span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">🔴 متوقف</span>`}
@@ -151,17 +151,17 @@ function winCardHtml(p) {
     </div>
     <div class="p-3.5 space-y-2 mt-auto">
       <div class="flex items-center gap-2">
-        <select onchange="saveWinning(${p.id}, {stage: this.value})" class="text-xs bg-white text-slate-700 font-bold rounded-lg px-2.5 py-2 border border-[#b7c9e2]">${stageOpts}</select>
+        <select onchange="saveWinning(${p.id}, {stage: this.value})" class="text-xs bg-white text-slate-700 font-bold rounded-lg px-2.5 py-2 border border-line">${stageOpts}</select>
         <span id="win-saved-${p.id}" class="text-[11px] text-emerald-600 font-bold"></span>
       </div>
       <textarea id="win-notes-${p.id}" rows="2" placeholder="ملاحظاتك: سعر الشراء، المورد، طلبت عينة…" onblur="saveWinningNotes(${p.id})"
-        class="w-full text-[12.5px] rounded-lg border border-[#cfe0f5] px-3 py-2 focus:outline-none focus:border-blue-400">${escT(p.notes || '')}</textarea>
+        class="w-full text-[12.5px] rounded-lg border border-line px-3 py-2 focus:outline-none focus:border-blue-400">${escT(p.notes || '')}</textarea>
       <div class="flex items-center gap-1.5 flex-wrap">
         <button type="button" data-key="${escT(p.product_key)}" data-title="${title} — كل إعلانات المنتج"
           onclick="openGroupModal(this.dataset.key, this.dataset.title)" class="h-8 px-3 rounded-lg bg-[#174ea6] hover:bg-[#123f87] text-white font-bold text-xs">📦 كل الإعلانات</button>
-        ${typeof catButtonHtml === 'function' ? catButtonHtml('winning', p.id, 'h-8 px-3 rounded-lg border border-[#cfe0f5] text-slate-700 font-bold text-xs hover:bg-[#eef5ff]') : ''}
-        <button type="button" onclick="toggleWinTimeline(${p.id}, this)" class="h-8 px-3 rounded-lg border border-[#cfe0f5] text-[#174ea6] font-bold text-xs hover:bg-[#eef5ff]">🕒 السجل</button>
-        ${p.link_url ? `<a href="${safeUrl(p.link_url)}" target="_blank" rel="noopener" class="h-8 px-3 rounded-lg border border-[#cfe0f5] text-[#174ea6] font-bold text-xs hover:bg-[#eef5ff] flex items-center">🛒 صفحة المنتج</a>` : ''}
+        ${typeof catButtonHtml === 'function' ? catButtonHtml('winning', p.id, 'h-8 px-3 rounded-lg border border-line text-slate-700 font-bold text-xs hover:bg-[#eef5ff]') : ''}
+        <button type="button" onclick="toggleWinTimeline(${p.id}, this)" class="h-8 px-3 rounded-lg border border-line text-brand-ink font-bold text-xs hover:bg-[#eef5ff]">🕒 السجل</button>
+        ${p.link_url ? `<a href="${safeUrl(p.link_url)}" target="_blank" rel="noopener" class="h-8 px-3 rounded-lg border border-line text-brand-ink font-bold text-xs hover:bg-[#eef5ff] flex items-center">🛒 صفحة المنتج</a>` : ''}
         <button type="button" onclick="removeWinning(${p.id})" class="h-8 px-3 rounded-lg border border-rose-200 text-rose-600 font-bold text-xs hover:bg-rose-50 ms-auto">🗑 إزالة</button>
       </div>
       <div id="win-timeline-${p.id}" class="hidden"></div>
@@ -211,7 +211,7 @@ async function toggleWinTimeline(id, btn) {
     ? `<div class="space-y-2 py-2"><div class="text-[11px] font-bold text-slate-600">📝 ماذا فعل المعلن بهذا المنتج</div>
         ${adStoryHtml(g.ads)}${adTimelineHtml(g.ads)}</div>` : '';
   box.innerHTML = story + (ev.length
-    ? `<ol class="border-s-2 border-[#cfe0f5] ms-2 space-y-1.5 py-1">${ev.map(e => `
+    ? `<ol class="border-s-2 border-line ms-2 space-y-1.5 py-1">${ev.map(e => `
         <li class="ps-3 text-[12px] text-slate-700"><span class="text-slate-400 font-mono text-[11px]">${winDateTime(e.event_at)}</span> · ${winEventText(e)}</li>`).join('')}</ol>`
     : '<div class="text-xs text-slate-400 py-2">لا أحداث مسجلة بعد لهذا المنتج.</div>');
 }

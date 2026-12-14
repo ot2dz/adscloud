@@ -157,13 +157,13 @@ function setAuthMode(mode) {
   errBox.classList.add('hidden');
 
   if (mode === 'login') {
-    loginBtn.className = 'flex-1 py-2 rounded-lg bg-white text-blue-700 shadow-sm transition';
-    regBtn.className = 'flex-1 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition';
+    loginBtn.className = 'flex-1 py-2 rounded-lg bg-white text-brand-ink shadow-sm transition';
+    regBtn.className = 'flex-1 py-2 rounded-lg text-muted hover:text-ink transition';
     submitBtn.innerText = 'دخول إلى المنصة';
     subtitle.innerText = 'تسجيل الدخول للوصول إلى لوحة التحكم وبنك الإعلانات';
   } else {
-    regBtn.className = 'flex-1 py-2 rounded-lg bg-white text-blue-700 shadow-sm transition';
-    loginBtn.className = 'flex-1 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition';
+    regBtn.className = 'flex-1 py-2 rounded-lg bg-white text-brand-ink shadow-sm transition';
+    loginBtn.className = 'flex-1 py-2 rounded-lg text-muted hover:text-ink transition';
     submitBtn.innerText = 'إنشاء حساب جديد';
     subtitle.innerText = 'أنشئ حسابك للبدء في استخدام أدوات التجسس والتحليل';
   }
@@ -397,10 +397,12 @@ function escT(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&a
 function showTab(t) {
   if (t === 'tracked') t = 'targets';  // old tab merged into competitors
   if (['jobs', 'settings', 'users'].includes(t) && !isAdmin()) t = 'dashboard';
-  const views = ['dashboard','ads','targets','winning','sales','stores','analysis','global','jobs','settings','users'];
+  // Every nav item has its own dedicated view
+  const viewKey = t;
+  const views = ['dashboard','ads','targets','winning','saved','sales','stores','analysis','global','jobs','settings','users'];
   views.forEach(v => {
     const el = document.getElementById('view-'+v);
-    if (el) el.classList.toggle('hidden', t!==v);
+    if (el) el.classList.toggle('hidden', viewKey!==v);
   });
   document.querySelectorAll('[data-nav]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.nav === t);
@@ -409,17 +411,18 @@ function showTab(t) {
   toggleSidebar(false);
   closeUserMenu();
   window.scrollTo({ top: 0, behavior: 'instant' });
-  if (t === 'dashboard') loadDashboard();
-  if (t === 'ads') { loadKeywordChips(); loadNicheChips(); }
-  if (t === 'targets') loadTargets();
-  if (t === 'winning') loadWinning();
-  if (t === 'sales') loadSales();
-  if (t === 'stores') loadStores();
-  if (t === 'analysis') loadAnalysis();
-  if (t === 'global') loadGlobal();
-  if (t === 'jobs') loadJobs();
-  if (t === 'settings') loadSettings();
-  if (t === 'users') { loadAdminUsers(); loadSecurityEvents(); loadAdminUserFilter(); }
+  if (viewKey === 'dashboard') loadDashboard();
+  if (viewKey === 'ads') { loadKeywordChips(); loadNicheChips(); }
+  if (viewKey === 'targets') loadTargets();
+  if (viewKey === 'winning') loadWinning();
+  if (viewKey === 'saved' && typeof loadSaved === 'function') loadSaved();
+  if (viewKey === 'sales') loadSales();
+  if (viewKey === 'stores') loadStores();
+  if (viewKey === 'analysis') loadAnalysis();
+  if (viewKey === 'global') loadGlobal();
+  if (viewKey === 'jobs') { loadJobs(); if (typeof loadJobsFollow === 'function') loadJobsFollow(); }
+  if (viewKey === 'settings') loadSettings();
+  if (viewKey === 'users') { loadAdminUsers(); loadSecurityEvents(); loadAdminUserFilter(); }
 }
 
 
@@ -559,6 +562,46 @@ function dismissOnboarding() {
 
 function fmtNum(v) { return Number(v || 0).toLocaleString('en-US'); }
 
+function openBankWithStates(statesVal) {
+  showTab('ads');
+  if (typeof setStateGroup === 'function') {
+    setStateGroup(statesVal || '');
+  } else if (typeof loadAds === 'function') {
+    loadAds();
+  }
+}
+
+function openBankForStore(domain) {
+  showTab('ads');
+  const s = document.getElementById('search');
+  if (s) s.value = domain || '';
+  if (typeof loadAds === 'function') loadAds();
+}
+
+async function runHomeSmartSearch(presetQ) {
+  const inp = document.getElementById('home-smart-q');
+  const q = String(presetQ != null ? presetQ : (inp ? inp.value : '')).trim();
+  if (!q) { showTab('ads'); return; }
+  if (inp) inp.value = q;
+  showTab('ads');
+  const sq = document.getElementById('smart-q');
+  if (sq && typeof runSmartSearch === 'function' && q.split(/\s+/).length >= 2) {
+    sq.value = q;
+    await runSmartSearch();
+    // If smart search couldn't parse (e.g. AI not configured), fall back cleanly to normal search
+    const msg = (document.getElementById('smart-msg')?.textContent || '');
+    if (msg.includes('⚠️')) {
+      const s = document.getElementById('search');
+      if (s) s.value = q;
+      if (typeof loadAds === 'function') loadAds();
+    }
+    return;
+  }
+  quickAdSearch(q);
+}
+
+const HOME_STORE_COLORS = ['#2c6e63', '#8b4fc9', '#2f6fde', '#ee6b2d', '#d6453d'];
+
 async function loadDashboard() {
   try {
     if (localStorage.getItem('ac_onboard_hidden') === '1') {
@@ -566,52 +609,119 @@ async function loadDashboard() {
     }
   } catch (_e) {}
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  const [st, sa, wi] = await Promise.all([
-    fetch('/api/stats', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null),
-    fetch('/api/sales/overview?days=7', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null),
-    fetch('/api/winning', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null),
+  const [home, wi] = await Promise.all([
+    fetch('/api/home' + adminUserParam('?'), { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+    fetch('/api/winning', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
   ]);
 
-  if (st && st.total_ads != null) {
-    set('dash-ads', fmtNum(st.total_ads));
-    set('sidebar-ads-count', fmtNum(st.total_ads));
-  }
+  const products = (wi && wi.products) || [];
+  set('sidebar-winning-count', fmtNum(products.length));
 
-  const stores = (sa && sa.stores) || [];
-  const measuredToday = stores.filter(s => s.today_measured);
-  const today = measuredToday.reduce((a, s) => a + (s.orders_today || 0), 0);
-  set('dash-sales-today', measuredToday.length ? fmtNum(today) : '—');
-  const measuredY = stores.filter(s => s.yesterday_measured);
-  const yest = measuredY.reduce((a, s) => a + (s.orders_yesterday || 0), 0);
-  set('dash-sales-yesterday', measuredY.length ? fmtNum(yest) : '—');
-  set('dash-sales-week', stores.length ? fmtNum(stores.reduce((a, s) => a + (s.orders_window || 0), 0)) : '—');
-  set('dash-stores', fmtNum(stores.length));
+  if (!home) return;
+  const pulse = home.pulse || {};
+  set('home-kpi-scaling', fmtNum(pulse.scaling_count));
+  set('home-kpi-comeback', fmtNum(pulse.comeback_count));
+  set('home-kpi-newstores', fmtNum(pulse.new_stores_7d));
+  set('home-kpi-active', fmtNum(pulse.active_ads));
+  set('home-kpi-total', fmtNum(pulse.total_ads));
+  if (pulse.total_ads != null) set('sidebar-ads-count', fmtNum(pulse.total_ads));
 
-  const note = document.getElementById('dash-sales-today-note');
-  if (note) {
-    if (measuredToday.length && measuredY.length && yest > 0) {
-      const pct = Math.round((today - yest) / yest * 100);
-      note.textContent = (pct >= 0 ? '+' : '') + pct + '%';
-      note.className = 'num ' + (pct >= 0 ? 'text-emerald-600' : 'text-rose-600');
-    } else {
-      note.textContent = '—';
-      note.className = 'num';
+  // Admin-only status strip
+  const adm = home.admin;
+  if (adm && isAdmin()) {
+    const stEl = document.getElementById('home-adm-status');
+    if (stEl) {
+      if (adm.running) {
+        stEl.className = 'inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700';
+        stEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> ${adm.paused ? 'متوقف مؤقتاً' : 'السحب يعمل الآن'}${adm.current_query ? ' · ' + escT(adm.current_query) : ''}`;
+      } else {
+        stEl.className = 'inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-muted';
+        stEl.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-400"></span> السحب متوقف';
+      }
+    }
+    set('home-adm-queued', fmtNum(adm.queued_jobs));
+    set('home-adm-today', fmtNum(adm.new_ads_today));
+    const errEl = document.getElementById('home-adm-err');
+    if (errEl) {
+      if (adm.last_error && adm.last_error.error) {
+        errEl.className = 'text-xs text-rose-600 font-semibold truncate max-w-md';
+        errEl.textContent = 'آخر خطأ: ' + adm.last_error.error;
+        errEl.title = adm.last_error.error;
+      } else {
+        errEl.className = 'text-xs text-muted truncate max-w-md';
+        errEl.textContent = 'لا توجد أخطاء أخيرة ✓';
+      }
     }
   }
 
-  const products = (wi && wi.products) || [];
-  set('dash-winning', fmtNum(products.length));
-  set('sidebar-winning-count', fmtNum(products.length));
-  const list = document.getElementById('dash-winning-list');
-  if (list) {
-    list.innerHTML = products.slice(0, 4).map(p => `
-      <div class="flex items-center justify-between gap-2 border-b border-slate-100 py-2 last:border-0">
-        <div class="min-w-0">
-          <div class="font-bold text-slate-800 truncate">${escT(p.page_name || p.product_key || 'منتج')}</div>
-          <div class="text-[11px] text-slate-400 font-mono truncate" dir="ltr" style="text-align:right">${escT(p.store_domain || '')}</div>
-        </div>
-        <span class="pill shrink-0">${escT(p.stage || 'مراقبة')} · ${Number(p.active_ads || 0)}</span>
-      </div>`).join('') ||
-      '<div class="text-center text-slate-400 font-semibold py-4">لا توجد منتجات محفوظة بعد — احفظ منتجاً بنجمة من بطاقة الإعلان.</div>';
+  // Render product rows using Phase 3 productCardHtml (and cache ads for Phase 4 modal!)
+  const renderHomeCards = (elId, items, emptyText) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!items || !items.length) {
+      el.innerHTML = `<div class="col-span-full bg-white border border-line rounded-2xl py-7 px-4 text-center text-xs text-muted font-semibold">${escT(emptyText)}</div>`;
+      return;
+    }
+    if (typeof adCache === 'object' && adCache) {
+      items.forEach(a => { adCache[String(a.ad_id)] = a; });
+    }
+    if (typeof productCardHtml === 'function') {
+      el.innerHTML = items.map(a => productCardHtml(a)).join('');
+    }
+  };
+
+  if (home.scaling_fallback) {
+    set('home-scaling-title', 'أقوى المنتجات النشطة حالياً');
+    set('home-scaling-hint', '— لا توجد منتجات في حالة «يسكايل» بعد، وهذه الأقوى في قاعدتك');
+  } else {
+    set('home-scaling-title', 'منتجات تسكايل هذا الأسبوع');
+    set('home-scaling-hint', '— عدد إعلاناتها يزيد كل يوم');
+  }
+  renderHomeCards('home-scaling-grid', home.scaling_products || [], 'لا توجد منتجات نشطة بعد — ابدأ السحب من مركز السحب.');
+  renderHomeCards('home-comeback-grid', home.comeback_products || [], 'لا توجد منتجات رجعت بعد توقف حالياً — تظهر هنا تلقائياً عند رصد عودتها.');
+
+  // Growing stores row
+  const storesEl = document.getElementById('home-stores-grid');
+  const gStores = home.growing_stores || [];
+  if (storesEl) {
+    if (!gStores.length) {
+      storesEl.innerHTML = '<div class="col-span-full bg-white border border-line rounded-2xl py-7 px-4 text-center text-xs text-muted font-semibold">لا توجد متاجر مسجلة بعد.</div>';
+    } else {
+      storesEl.innerHTML = gStores.map((s, idx) => {
+        const col = HOME_STORE_COLORS[idx % HOME_STORE_COLORS.length];
+        const initial = (s.store_domain || s.page_name || 'M').replace(/^www\./, '').charAt(0).toUpperCase() || 'M';
+        const badge = s.stage === 'new'
+          ? '<span class="v a ms-auto">جديد</span>'
+          : (s.stage === 'growing' ? '<span class="v g ms-auto">يكبر</span>' : '<span class="v b ms-auto">نشط</span>');
+        const sparkColor = s.stage === 'new' ? '#ee6b2d' : '#1f9d55';
+        const sparkHtml = (window.AdsUI && Array.isArray(s.spark) && s.spark.length >= 2)
+          ? window.AdsUI.sparkline(s.spark, sparkColor)
+          : '';
+        const growthHtml = s.stage === 'new'
+          ? `<b class="num">${Number(s.max_days || 1)} يوم</b>عمر المتجر`
+          : `<b class="num ${s.growth_pct > 0 ? 'text-[#1f9d55]' : ''}">${s.growth_pct > 0 ? '+' : ''}${Number(s.growth_pct || 0)}%</b>هذا الأسبوع`;
+        return `<button type="button" data-domain="${escT(s.store_domain)}" onclick="if(typeof openCompetitorStore==='function'){openCompetitorStore(this.dataset.domain)}else{openBankForStore(this.dataset.domain)}" class="home-store-card">
+          <div class="home-store-who">
+            <div class="lg" style="background:${col}">${escT(initial)}</div>
+            <div class="min-w-0">
+              <b class="text-sm text-ink truncate block" dir="ltr" style="text-align:right">${escT(s.store_domain)}</b>
+              <small class="text-xs text-muted block truncate">${escT(s.page_name)} · ${Number(s.products_count || 0)} منتج</small>
+            </div>
+            ${badge}
+          </div>
+          ${sparkHtml}
+          <div class="home-store-stats">
+            <div><b class="num">${Number(s.active_ads || 0)}</b>إعلان نشط</div>
+            <div>${growthHtml}</div>
+            <div><b class="num">${Number(s.products_count || 0)}</b>منتجات</div>
+          </div>
+        </button>`;
+      }).join('');
+    }
+  }
+
+  const dashEl = document.getElementById('view-dashboard');
+  if (dashEl && window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+    window.AdsUI.drawSparks(dashEl);
   }
 }

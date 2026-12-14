@@ -19,7 +19,7 @@ function pixelAgo(iso) {
 function pixelChip(p) {
   const tone = (p.platform || p.links === false)
     ? 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
-    : 'border-[#9fbbe0] bg-[#eef6ff] text-[#174ea6]';
+    : 'border-line bg-brand-soft text-brand-ink';
   const info = p.links === false;
   const title = p.platform ? 'يظهر في متاجر كثيرة جداً (بيكسل منصة أو وكالة): لا يُستعمل للربط'
     : info ? 'كود جوجل: يُعرض فقط، لا يُستعمل للربط لأن المنصات تضعه في كل متاجرها' : '';
@@ -61,8 +61,8 @@ async function openPixelSearch(pid) {
   }
   const kind = PIXEL_KIND[d.kind] || d.kind;
   const all = stores.map(s => s.domain);
-  const parts = [`<div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-[#eef6ff]">
-      <span class="text-xs font-bold text-[#102a56]">${escT(kind)} · <b class="num">${stores.length}</b> متجر ·
+  const parts = [`<div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-brand-soft">
+      <span class="text-xs font-bold text-ink">${escT(kind)} · <b class="num">${stores.length}</b> متجر ·
         <span class="num">${stores.reduce((a, s) => a + s.active, 0)}</span> إعلان نشط</span>
       ${all.length <= 80 ? `<button type="button" data-domains="${escT(all.join(','))}" data-label="بيكسل ${escT(d.pixel_id)} (${all.length} متجر)" onclick="filterPixelNetwork(this)"
         class="text-xs px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#123E85] text-white font-bold">📢 عرض كل إعلاناتها</button>` : ''}</div>`];
@@ -103,7 +103,7 @@ function renderPixelNetwork(d) {
   const when = scan && scan.checked_at ? ` · ${pixelAgo(scan.checked_at)}` : '';
   const scanBtn = isAdmin()
     ? `<button type="button" data-domain="${escT(d.domain)}" onclick="scanPixelNow(this)"
-         class="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-white hover:bg-[#eef6ff] text-[#174ea6] border border-[#9fbbe0] font-bold">🔄 اقرأ البيكسل الآن</button>`
+         class="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-white hover:bg-brand-soft text-brand-ink border border-line font-bold">🔄 اقرأ البيكسل الآن</button>`
     : '';
   const others = (d.stores || []).filter(s => !s.self);
   const all = (d.stores || []).map(s => s.domain);
@@ -121,8 +121,8 @@ function renderPixelNetwork(d) {
   }
   if (others.length) {
     const label = `شبكة ${escT(d.domain)} (${all.length} متجر)`;
-    parts.push(`<div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-[#eef6ff]">
-      <span class="text-xs font-bold text-[#102a56]">🧩 نفس المعلن يعمل على <b class="num">${all.length}</b> متاجر ·
+    parts.push(`<div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-brand-soft">
+      <span class="text-xs font-bold text-ink">🧩 نفس المعلن يعمل على <b class="num">${all.length}</b> متاجر ·
         <span class="num">${d.stores.reduce((a, s) => a + s.active, 0)}</span> إعلان نشط</span>
       <button type="button" data-domains="${escT(all.join(','))}" data-label="${label}" onclick="filterPixelNetwork(this)"
         class="text-xs px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#123E85] text-white font-bold">📢 عرض كل إعلانات الشبكة</button></div>`);
@@ -142,14 +142,14 @@ function pixelStoreRow(s) {
   const first = s.first_seen ? `أول ظهور ${pixelAgo(s.first_seen)}` : '';
   return `<div class="px-5 py-3 flex items-center justify-between gap-3 ${s.self ? 'bg-amber-50' : ''}">
     <div class="min-w-0">
-      <div class="font-bold font-mono text-blue-700 text-sm truncate">${escT(s.domain)}${s.self ? ' <span class="text-[10px] text-amber-700">(هذا المتجر)</span>' : ''}</div>
+      <div class="font-bold font-mono text-brand-ink text-sm truncate">${escT(s.domain)}${s.self ? ' <span class="text-[10px] text-amber-700">(هذا المتجر)</span>' : ''}</div>
       <div class="text-[11px] text-slate-500 truncate">${pages ? '📄 ' + pages : ''}</div>
       <div class="text-[11px] text-slate-400">${escT(first)} ${via}</div>
     </div>
     <div class="shrink-0 flex items-center gap-2">
       <span class="text-[11px] font-bold ${s.active ? 'text-emerald-700' : 'text-slate-400'}"><span class="num">${s.active}</span> نشط / <span class="num">${s.ads}</span></span>
       <button type="button" data-domain="${escT(s.domain)}" onclick="filterPixelStore(this.dataset.domain)"
-        class="text-[11px] px-2.5 py-1 rounded-lg border border-[#cfe0f5] text-[#174ea6] font-bold hover:bg-[#eef6ff]">إعلاناته</button>
+        class="text-[11px] px-2.5 py-1 rounded-lg border border-line text-brand-ink font-bold hover:bg-brand-soft">إعلاناته</button>
       ${s.self ? '' : `<button type="button" data-domain="${escT(s.domain)}" onclick="openPixelNetwork(this.dataset.domain)"
         class="text-[11px] px-2 py-1 rounded-lg border border-slate-200 text-slate-500 font-bold hover:bg-slate-50" title="شبكة هذا المتجر">🕸️</button>`}
     </div>
@@ -214,7 +214,7 @@ async function loadPixelNetworks() {
 function pixelNetworkCard(n) {
   const stores = n.stores || [];
   const names = stores.slice(0, 6).map(s => `<button type="button" data-domain="${escT(s.domain)}" onclick="openPixelNetwork(this.dataset.domain)"
-      class="font-mono text-[11px] px-2 py-0.5 rounded-lg border border-[#cfe0f5] text-blue-700 hover:bg-[#eef6ff]">${escT(s.domain)}
+      class="font-mono text-[11px] px-2 py-0.5 rounded-lg border border-line text-brand-ink hover:bg-brand-soft">${escT(s.domain)}
       <span class="${s.active ? 'text-emerald-700' : 'text-slate-400'} num">${s.active}</span></button>`).join(' ');
   const more = stores.length > 6 ? `<span class="text-[11px] text-slate-400">+${stores.length - 6}</span>` : '';
   const page = stores.find(s => (s.pages || []).length);
@@ -224,7 +224,7 @@ function pixelNetworkCard(n) {
   const label = `شبكة ${who || stores[0].domain} (${stores.length} متجر)`;
   return `<div class="px-4 py-3">
     <div class="flex items-center justify-between gap-3 flex-wrap">
-      <div class="text-xs font-bold text-[#102a56]">🧩 ${stores.length} متاجر${who ? ` · ${who}` : ''}
+      <div class="text-xs font-bold text-ink">🧩 ${stores.length} متاجر${who ? ` · ${who}` : ''}
         <span class="text-emerald-700">· ${n.active} نشط</span> <span class="text-slate-400">· ${n.ads} إعلان · ${escT(fresh)}</span></div>
       <button type="button" data-domains="${escT(domains)}" data-label="${escT(label)}" onclick="filterPixelNetwork(this)"
         class="text-[11px] px-2.5 py-1 rounded-lg bg-[#174EA6] hover:bg-[#123E85] text-white font-bold">📢 إعلانات الشبكة</button>

@@ -1,13 +1,58 @@
+function setStateGroup(statesVal) {
+  const sf = document.getElementById('state-filter');
+  if (sf) sf.value = statesVal || '';
+  syncStateSegFromSelect();
+  loadAds();
+}
+
+function syncStateSegFromSelect() {
+  const sf = document.getElementById('state-filter');
+  const val = sf ? sf.value : '';
+  document.querySelectorAll('#state-seg [data-states]').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.states === val);
+  });
+}
+
+function applyQuickPeriod(v) {
+  const dmin = document.getElementById('start-date-min');
+  const dmax = document.getElementById('start-date-max');
+  const mdays = document.getElementById('min-days');
+  if (dmin) dmin.value = '';
+  if (dmax) dmax.value = '';
+  if (mdays) mdays.value = '';
+  const today = typeof todayDZ === 'function' ? todayDZ() : new Date().toISOString().slice(0, 10);
+  if (v === '7d' && dmin && typeof shiftDay === 'function') dmin.value = shiftDay(today, -6);
+  else if (v === '30d' && dmin && typeof shiftDay === 'function') dmin.value = shiftDay(today, -29);
+  else if (v === 'active21' && mdays) mdays.value = '21';
+  loadAds();
+}
+
+function applyQuickPrice(v) {
+  const pmin = document.getElementById('price-min');
+  const pmax = document.getElementById('price-max');
+  if (typeof setPriceFilter === 'function') {
+    if (!v) return setPriceFilter('', '', '');
+    if (v === 'has') return setPriceFilter('', '', 'has');
+    const [a, b] = v.split('-');
+    return setPriceFilter(a || '', b || '', '');
+  }
+  if (pmin) pmin.value = '';
+  if (pmax) pmax.value = '';
+  if (v && v.includes('-')) {
+    const [a, b] = v.split('-');
+    if (pmin) pmin.value = a || '';
+    if (pmax) pmax.value = b || '';
+  }
+  if (typeof priceInputChanged === 'function') priceInputChanged();
+  else loadAds();
+}
+
 function setPreset(p) {
   currentPreset = p;
   ['all','winning','new_launches','active','stopped'].forEach(k => {
     const el = document.getElementById('preset-'+k);
     if (!el) return;
-    if ((p==='' && k==='all') || p===k) {
-      el.className = 'text-xs px-3.5 py-1.5 rounded-lg bg-blue-600 text-white font-bold shadow-sm transition';
-    } else {
-      el.className = 'text-xs px-3.5 py-1.5 rounded-lg bg-white text-slate-700 border border-[#cfe0f5] hover:bg-[#eef6ff] font-bold transition shadow-sm';
-    }
+    el.classList.toggle('on', (p === '' && k === 'all') || p === k);
   });
   loadAds();
 }
@@ -382,7 +427,7 @@ function debounceLoadAds() {
 function filterByTarget(targetId, targetType, targetValue, targetLabel, extra) {
   currentTargetFilter = { id: targetId, type: targetType, value: targetValue, label: targetLabel, ...(extra || {}) };
   document.getElementById('target-filter-label').innerText = targetLabel || targetValue;
-  const typeAr = { page: 'صفحة', domain: 'متجر', advertiser: 'صفحة + متجر', network: 'شبكة بيكسل', keyword: 'كلمة', custom_url: 'رابط مخصص' };
+  const typeAr = { page: 'صفحة', domain: 'متجر', advertiser: 'صفحة + متجر', network: 'شبكة بيكسل', keyword: 'كلمة', custom_url: 'رابط مخصص', job: 'نتائج مهمة سحب' };
   document.getElementById('target-filter-type').innerText = typeAr[targetType] || targetType;
   document.getElementById('target-filter-banner').classList.remove('hidden');
   showTab('ads');

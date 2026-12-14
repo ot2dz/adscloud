@@ -110,14 +110,14 @@ function renderSalesList(stores, days, admin) {
   }
   box.innerHTML = stores.map(s => {
     const failed = s.last_probe_status === 'otp'
-      ? `<span class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">يتطلب رمز تحقق (OTP) — لا يُقاس تلقائياً</span>`
+      ? `<span class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">رمز تحقق أحياناً — إعادة المحاولة كل 4 ساعات</span>`
       : admin && s.last_failed
       ? `<span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5" title="${escT(s.last_error_short || '')}">فشل آخر قياس — إعادة المحاولة تلقائيًا</span>`
       : (!admin && s.last_failed
         ? '<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">تعذّر التحديث مؤخرًا — سنعيد المحاولة</span>'
         : '');
     const status = s.running
-      ? '<span class="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">قيد التحديث…</span>'
+      ? '<span class="text-[10px] font-bold text-brand-ink bg-brand-soft border border-line rounded-full px-2 py-0.5">قيد التحديث…</span>'
       : (salesWhen(s)
         ? `<span class="text-[11px] text-slate-400 font-semibold">آخر تحديث: <span dir="ltr">${escT(salesWhen(s))}</span></span>`
         : '<span class="text-[11px] text-slate-400 font-semibold">بانتظار أول تحديث…</span>') + failed;
@@ -142,11 +142,11 @@ function renderSalesList(stores, days, admin) {
       ? `<button onclick="openSalesDiag(${s.id})" class="sbtn !py-1.5" title="سجل القياس وسبب آخر خطأ">🧾</button>`
       : '';
     return `
-    <div class="border border-[#cfe0f5] rounded-xl p-3 bg-white${off}">
+    <div class="border border-line rounded-xl p-3 bg-white${off}">
       <div class="flex flex-col md:flex-row md:items-center gap-3">
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
-            <span dir="ltr" class="font-extrabold text-[#102a56] text-sm break-all">${escT(s.store_host)}</span>
+            <span dir="ltr" class="font-extrabold text-ink text-sm break-all">${escT(s.store_host)}</span>
             ${s.label ? `<span class="text-[10px] text-slate-400 font-semibold">${escT(s.label)}</span>` : ''}
             ${Number(s.enabled || 0) ? '' : '<span class="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5">متوقف</span>'}
           </div>
@@ -159,7 +159,7 @@ function renderSalesList(stores, days, admin) {
         </div>
         <div class="flex items-center gap-2 md:gap-3 flex-wrap">
           <div class="text-center min-w-[3.5rem]">
-            <div class="text-xl font-extrabold text-[#174ea6] num">${s.orders_window || 0}</div>
+            <div class="text-xl font-extrabold text-brand-ink num">${s.orders_window || 0}</div>
             <div class="text-[10px] text-slate-400 font-bold">مبيعات ${days}ي</div>
           </div>
           <div class="text-center min-w-[3.5rem]">
@@ -197,7 +197,7 @@ function salesPickDate(value) {
   if (!el) return;
   if (!row) { el.innerHTML = 'لا توجد بيانات لهذا التاريخ'; return; }
   el.innerHTML = row.measured
-    ? `مبيعات <b class="num text-[#174ea6]">${row.orders}</b> طلب`
+    ? `مبيعات <b class="num text-brand-ink">${row.orders}</b> طلب`
     : '<span class="text-slate-400">لا توجد بيانات لهذا اليوم بعد</span>';
 }
 
@@ -218,7 +218,7 @@ async function openSalesDetails(id) {
     <tr class="border-t border-slate-100">
       <td class="py-1.5 px-2 text-xs text-slate-600" dir="ltr">${escT(r.date)}</td>
       <td class="py-1.5 px-2 text-[11px] text-slate-400">${escT(salesWeekday(r.date))}</td>
-      <td class="py-1.5 px-2 text-left font-bold ${r.measured ? 'text-[#102a56]' : 'text-slate-300'} num">${r.measured ? r.orders : '—'}</td>
+      <td class="py-1.5 px-2 text-left font-bold ${r.measured ? 'text-ink' : 'text-slate-300'} num">${r.measured ? r.orders : '—'}</td>
     </tr>`).join('');
   const min = daily.length ? daily[0].date : '';
   const max = daily.length ? daily[daily.length - 1].date : (salesToday || '');
@@ -230,12 +230,12 @@ async function openSalesDetails(id) {
     <div class="bg-white rounded-2xl shadow-xl max-w-md w-full max-h-[85vh] overflow-auto p-5" dir="rtl">
       <div class="flex items-start justify-between gap-2">
         <div>
-          <div class="font-extrabold text-[#102a56] text-sm break-all" dir="ltr">${escT(s.store_host)}</div>
-          <div class="text-[11px] text-slate-400 font-semibold mt-1">مبيعات كل يوم · آخر 30 يومًا: <b class="text-[#174ea6] num">${total30}</b></div>
+          <div class="font-extrabold text-ink text-sm break-all" dir="ltr">${escT(s.store_host)}</div>
+          <div class="text-[11px] text-slate-400 font-semibold mt-1">مبيعات كل يوم · آخر 30 يومًا: <b class="text-brand-ink num">${total30}</b></div>
         </div>
         <button onclick="closeSalesDetails()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">✕</button>
       </div>
-      <div class="mt-4 bg-[#f8fbff] border border-[#cfe0f5] rounded-xl p-3">
+      <div class="mt-4 bg-soft border border-line rounded-xl p-3">
         <label class="slabel">اختر تاريخًا</label>
         <input type="date" value="${escT(picked)}" min="${escT(min)}" max="${escT(max)}"
                onchange="salesPickDate(this.value)"
@@ -301,13 +301,13 @@ async function openSalesDiag(id) {
     <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-auto p-5" dir="rtl">
       <div class="flex items-start justify-between gap-2">
         <div>
-          <div class="font-extrabold text-[#102a56] text-sm break-all" dir="ltr">${escT(s.store_host)}</div>
+          <div class="font-extrabold text-ink text-sm break-all" dir="ltr">${escT(s.store_host)}</div>
           <div class="text-[11px] text-slate-400 font-semibold mt-1">سجل القياس · آخر 7 أيام</div>
         </div>
         <button onclick="document.getElementById('sales-diag-modal').remove()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">✕</button>
       </div>
-      <div class="mt-3 bg-[#f8fbff] border border-[#cfe0f5] rounded-xl p-3 text-[11px] font-semibold text-slate-600 space-y-1">
-        <div>الحالة: <span dir="ltr" class="text-[#102a56]">${escT(s.last_probe_status || '—')}</span>
+      <div class="mt-3 bg-soft border border-line rounded-xl p-3 text-[11px] font-semibold text-slate-600 space-y-1">
+        <div>الحالة: <span dir="ltr" class="text-ink">${escT(s.last_probe_status || '—')}</span>
           · آخر محاولة: <span dir="ltr">${escT(s.updated_at_local || '—')}</span></div>
         <div class="text-rose-700 break-words">آخر سبب: ${escT(s.last_error_short || '—')}</div>
         ${hintsHtml}

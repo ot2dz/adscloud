@@ -253,11 +253,14 @@ def probe_store(store: dict) -> dict:
                              "من هذا الـIP خلال مهلة الحماية (~60 دقيقة). "
                              + ("جرّب بعد انتهاء المهلة." if cfg["rotator"]
                                 else "فعّل مدوّر الـIP أو انتظر.")),
-                "otp": ("المتجر يطلب رمز تحقق (OTP) لهذا الرقم — عطّل OTP في إعدادات "
-                        "الفَنل إن أردت قياسه."),
+                "otp": OTP_MESSAGE,
             }.get(kind, str(exc))
             tech = " · ".join(x for x in (stage, key) if x)
-            detail = f"{friendly} [{tech}]" if tech else friendly
+            # OTP is a store setting, not a fault: show the plain reason only.
+            if kind == "otp":
+                detail = OTP_MESSAGE
+            else:
+                detail = f"{friendly} [{tech}]" if tech else friendly
             db.add_lf_probe(store_id, kind=kind, store_host=store["store_host"],
                             account_id=store.get("account_id") or "",
                             funnel_id=store.get("funnel_id") or "",
@@ -292,7 +295,8 @@ def api_overview():
     })
 
 
-OTP_MESSAGE = "المتجر يطلب رمز تحقق (OTP) عند الطلب — لا يمكن قياس مبيعاته تلقائياً."
+OTP_MESSAGE = ("المتجر طلب رمز تحقق (OTP) في هذه المحاولة. سنعيد المحاولة تلقائياً "
+               "بعد 4 ساعات، ويمكنك القياس يدوياً في أي وقت.")
 
 
 @bp.route("/api/sales/stores", methods=["POST"])
@@ -329,11 +333,8 @@ def api_add_store():
         return jsonify({"ok": False, "error": msg,
                         "code": getattr(last_err, "code", "invalid") if admin else "invalid"}), 400
 
-    # Stores that ask for an OTP code at checkout cannot be measured by a probe:
-    # keep them listed with the reason, and never start (or retry) probes for them.
-    otp = bool(cfg.get("otp_required"))
     # free plan: only the first store is measured automatically
-    enabled = 0 if otp else (1 if admin or db.count_enabled_lf_stores(uid) == 0 else 0)
+    enabled = 1 if admin or db.count_enabled_lf_stores(uid) == 0 else 0
     store_id = db.add_lf_store(
         store_host=cfg["host"], product_url=cfg["url"],
         label=str(c.get("label") or "").strip()[:60],
@@ -344,8 +345,6 @@ def api_add_store():
     if not store_id:
         return jsonify({"ok": False, "error": "هذا المتجر متابع بالفعل"}), 409
     _audit("sales_store_added", f"{cfg['host']} user={uid}")
-    if otp:
-        db.update_lf_store(store_id, last_probe_status="otp", last_error=OTP_MESSAGE)
     store = db.get_lf_store(store_id)
     if enabled:
         _start_probe(store_id)

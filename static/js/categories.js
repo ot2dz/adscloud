@@ -62,7 +62,7 @@ function catRenderBar(kind) {
       <button type="button" onclick="catSelect('${kind}', null)" class="px-2.5 py-1 rounded-full border text-[11.5px] font-bold ${!sel ? 'bg-[#174ea6] text-white border-[#174ea6]' : 'bg-white text-slate-700 border-slate-300'}">الكل</button>
       ${top.map(t => catChip(t, kind, chain.includes(Number(t.id)))).join('')}
       <button type="button" onclick="catSelect('${kind}', 'none')" class="px-2.5 py-1 rounded-full border text-[11.5px] font-bold ${sel === 'none' ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-500 border-dashed border-slate-300'}">بدون تصنيف</button>
-      <button type="button" onclick="catManage()" class="ms-auto px-2.5 py-1 rounded-lg border border-[#b7c9e2] text-[11.5px] font-bold text-[#174ea6] bg-white hover:bg-[#eef6ff]">⚙️ إدارة التصنيفات</button>
+      <button type="button" onclick="catManage()" class="ms-auto px-2.5 py-1 rounded-lg border border-line text-[11.5px] font-bold text-brand-ink bg-white hover:bg-brand-soft">⚙️ إدارة التصنيفات</button>
     </div>`);
   chain.forEach(id => {
     const kids = catChildren(id);
@@ -92,7 +92,7 @@ function catTagsHtml(kind, itemId) {
 
 function catButtonHtml(kind, itemId, cls) {
   return `<button type="button" onclick="catPick('${kind}', ${Number(itemId)})" title="التصنيفات"
-    class="${cls || 'text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-[#eef6ff] text-slate-700 border border-[#cfe0f5] font-bold transition shadow-sm'}">🏷️ تصنيف</button>`;
+    class="${cls || 'text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-brand-soft text-slate-700 border border-line font-bold transition shadow-sm'}">🏷️ تصنيف</button>`;
 }
 
 // ── modals ──
@@ -103,7 +103,7 @@ function catModal(title, inner) {
   w.className = 'fixed inset-0 z-[70] bg-slate-900/40 flex items-center justify-center p-4';
   w.onclick = e => { if (e.target === w) w.remove(); };
   w.innerHTML = `<div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-3 text-sm max-h-[85vh] overflow-auto" dir="rtl">
-      <div class="flex items-center justify-between"><h3 class="font-extrabold text-[#102a56]">${title}</h3>
+      <div class="flex items-center justify-between"><h3 class="font-extrabold text-ink">${title}</h3>
         <button onclick="document.getElementById('cat-modal').remove()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button></div>
       ${inner}</div>`;
   document.body.appendChild(w);
@@ -124,7 +124,7 @@ function catPick(kind, itemId) {
   const w = catModal('🏷️ اختر التصنيفات', `<div class="text-[11px] text-slate-500 font-semibold">يمكن وضعه في أكثر من تصنيف.</div>
       <div id="cat-pick-list" class="border border-[#e3ecf8] rounded-xl p-2">${rows}</div>
       <div class="flex gap-2 justify-between">
-        <button onclick="catManage()" class="px-3 py-2 rounded-xl border border-[#b7c9e2] font-bold text-[#174ea6] text-xs">⚙️ تصنيف جديد</button>
+        <button onclick="catManage()" class="px-3 py-2 rounded-xl border border-line font-bold text-brand-ink text-xs">⚙️ تصنيف جديد</button>
         <button id="cat-pick-save" class="px-4 py-2 rounded-xl bg-[#174ea6] hover:bg-[#123f87] text-white font-bold text-xs">حفظ</button>
       </div>`);
   w.querySelector('#cat-pick-save').onclick = async () => {
@@ -148,13 +148,13 @@ function catManage() {
   const list = catTreeRows((c, d) => `<div class="flex items-center gap-2 py-1.5 border-b border-slate-100" style="padding-inline-start:${d * 18}px">
       <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${escT(c.color || '#94a3b8')}"></span>
       <span class="font-semibold text-slate-700 flex-1 truncate">${escT(c.name)}</span>
-      <button onclick="catRename(${Number(c.id)})" class="text-[11px] text-[#174ea6] font-bold">تعديل</button>
+      <button onclick="catRename(${Number(c.id)})" class="text-[11px] text-brand-ink font-bold">تعديل</button>
       <button onclick="catDelete(${Number(c.id)})" class="text-[11px] text-rose-600 font-bold">حذف</button></div>`)
     || '<div class="text-[12px] text-slate-400 py-2">لا تصنيفات بعد.</div>';
   catModal('⚙️ إدارة التصنيفات', `
     <div class="space-y-2 rounded-xl border border-[#d7e3f4] p-3">
-      <input id="cat-new-name" maxlength="60" placeholder="اسم التصنيف (مثلاً: مطبخ، منافسون خطيرون…)" class="w-full border border-[#b7c9e2] rounded-lg px-3 py-2 text-sm">
-      <select id="cat-new-parent" class="w-full border border-[#b7c9e2] rounded-lg px-3 py-2 text-sm">${opts(null)}</select>
+      <input id="cat-new-name" maxlength="60" placeholder="اسم التصنيف (مثلاً: مطبخ، منافسون خطيرون…)" class="w-full border border-line rounded-lg px-3 py-2 text-sm">
+      <select id="cat-new-parent" class="w-full border border-line rounded-lg px-3 py-2 text-sm">${opts(null)}</select>
       <div class="flex items-center gap-2">${colors}</div>
       <button onclick="catCreate()" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">➕ إضافة تصنيف</button>
     </div>

@@ -70,6 +70,8 @@ def api_ads():
     price_state = price_state if price_state in ("has", "none") else ""
     target_id = request.args.get("target_id")
     target_id_val = int(target_id) if target_id and target_id.isdigit() else None
+    found_job_id = request.args.get("found_job_id")
+    found_job_id_val = int(found_job_id) if found_job_id and found_job_id.isdigit() else None
     keywords = [k.strip() for k in (request.args.get("keywords") or "").split(",") if k.strip()]
     niches = [x.strip() for x in (request.args.get("niche") or "").split(",") if x.strip()]
     import ad_source
@@ -89,6 +91,7 @@ def api_ads():
         price_min=price_min, price_max=price_max, price_state=price_state,
         found_via=found_via, pixel_network=request.args.get("pixel_network") == "1",
         platform=platform, states=states, profile=_profile_args(),
+        found_job_id=found_job_id_val,
     )
     total_ads = db.count_ads(**filters)
     if request.args.get("group", "0") == "1":
@@ -103,13 +106,14 @@ def api_ads():
                 db.get_ad_groups(limit=pool, offset=0, sort_by="collected_at", **filters)))
             rows.sort(key=lambda r: (r.get("hunter", {}).get("score", 0),
                                      (r.get("group") or {}).get("active", 0)), reverse=True)
-            return jsonify({"ads": db.attach_prices(rows[offset:offset + limit]),
+            page_rows = db.attach_sparklines(db.attach_prices(rows[offset:offset + limit]))
+            return jsonify({"ads": page_rows,
                             "total": db.count_ad_groups(**filters),
                             "total_ads": total_ads, "grouped": True,
                             "ranked": "hunter", "ranked_pool": len(rows)})
         items = scoring.attach(db.attach_entity_stats(
             db.get_ad_groups(limit=limit, offset=offset, sort_by=sort_by, **filters)))
-        return jsonify({"ads": db.attach_prices(items), "total": db.count_ad_groups(**filters),
+        return jsonify({"ads": db.attach_sparklines(db.attach_prices(items)), "total": db.count_ad_groups(**filters),
                         "total_ads": total_ads, "grouped": True})
     ads = scoring.attach(db.attach_entity_stats(db.get_ads(limit=limit, offset=offset, sort_by=sort_by, **filters)))
     return jsonify({"ads": db.attach_prices(ads), "total": total_ads, "total_ads": total_ads, "grouped": False})
@@ -139,6 +143,40 @@ def api_ads_group():
     else:
         ads = db.attach_entity_stats(db.get_group_ads(key, user_id=_scope_user_id()))
     return jsonify({"ads": db.attach_prices(ads)})
+
+
+@bp.route("/api/ads/<ad_id>/detail")
+@login_required
+def api_ad_detail(ad_id):
+    """Product-level detail metrics for the Phase 4 4-tab modal."""
+    detail = db.get_product_detail(ad_id, user_id=_scope_user_id())
+    if not detail:
+        return jsonify({"error": "not found"}), 404
+    return jsonify(detail)
+
+
+@bp.route("/api/home")
+@login_required
+def api_home():
+    """Phase 5 Home screen feed: market pulse, scaling/comeback rows,
+    growing stores, and admin-only scrape status strip."""
+    is_adm = bool(getattr(g, "user", None) and g.user.get("role") == "admin")
+    data = db.get_home_summary(user_id=_scope_user_id(), include_admin=is_adm)
+
+    def _enrich(rows):
+        if not rows:
+            return []
+        return db.attach_sparklines(db.attach_prices(scoring.attach(db.attach_entity_stats(rows))))
+
+    data["scaling_products"] = _enrich(data.get("scaling_products") or [])
+    data["comeback_products"] = _enrich(data.get("comeback_products") or [])
+
+    if is_adm and "admin" in data:
+        st = manager.status() if hasattr(manager, "status") else {}
+        data["admin"]["running"] = bool(st.get("running"))
+        data["admin"]["paused"] = bool(st.get("paused"))
+        data["admin"]["current_query"] = st.get("query") or st.get("current_query") or ""
+    return jsonify(data)
 
 
 # Few request threads exist: videos may never take all of them.

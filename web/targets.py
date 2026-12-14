@@ -70,6 +70,33 @@ def api_targets():
                     "schedule_enabled": s.get("schedule_enabled", "true") == "true"})
 
 
+@bp.route("/api/competitors/stores", methods=["GET"])
+@login_required
+def api_competitor_stores():
+    days = _int_arg("days", 30)
+    search = (request.args.get("search") or "").strip()
+    niche = (request.args.get("niche") or "").strip()
+    status = (request.args.get("status") or "").strip()
+    limit = max(1, min(_int_arg("limit", 60), 200))
+    return jsonify(db.list_competitor_stores(
+        days=days, search=search, niche=niche, status=status,
+        user_id=_scope_user_id(), limit=limit,
+    ))
+
+
+@bp.route("/api/competitors/store", methods=["GET"])
+@login_required
+def api_competitor_store_profile():
+    domain = (request.args.get("domain") or "").strip()
+    days = _int_arg("days", 30)
+    if not domain:
+        return jsonify({"error": "domain required"}), 400
+    prof = db.get_competitor_store_profile(domain=domain, days=days, user_id=_scope_user_id())
+    if not prof:
+        return jsonify({"error": "store not found"}), 404
+    return jsonify(prof)
+
+
 @bp.route("/api/targets", methods=["POST"])
 @login_required
 def api_add_target():
@@ -113,8 +140,9 @@ def api_add_target():
         country=country, interval_hours=interval_hours, source="dashboard")
     if not created:
         return jsonify({"ok": False, "error": "هذا المنافس موجود في قائمتك بالفعل"}), 400
-    # First scan right away so the competitor's ads show up without waiting.
-    if _scan_allowed(g.user):
+    # First scan right away so the competitor's ads show up without waiting
+    # (unless the caller already queued a scrape for it, e.g. Scraping Center).
+    if not cfg.get("skip_initial_scan") and _scan_allowed(g.user):
         _queue_target_scan(db.get_target(tid), "new_competitor")
     return jsonify({"ok": True, "target_id": tid})
 

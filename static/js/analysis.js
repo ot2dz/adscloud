@@ -100,7 +100,7 @@ function anPreviewHtml(d) {
   if (s.error) return `<div class="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">${escT(s.error_text || s.error)}</div>`;
   if (!d.ads_found) {
     const sug = (s.suggestions || []).map(x =>
-      `<button type="button" data-d="${escT(x.store_domain)}" onclick="analyzeStore(this.dataset.d)" class="px-2 py-1 rounded-lg border border-[#b7c9e2] font-mono hover:bg-[#eef6ff]" dir="ltr">${escT(x.store_domain)} <span class="text-slate-400">(${x.ads})</span></button>`).join(' ');
+      `<button type="button" data-d="${escT(x.store_domain)}" onclick="analyzeStore(this.dataset.d)" class="px-2 py-1 rounded-lg border border-line font-mono hover:bg-brand-soft" dir="ltr">${escT(x.store_domain)} <span class="text-slate-400">(${x.ads})</span></button>`).join(' ');
     return `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold space-y-2">
       <div>لا توجد إعلانات للمتجر <span class="font-mono" dir="ltr">${escT(s.host)}</span> في قاعدة البيانات. اسحب إعلاناته أولاً من تبويب تتبع المنافسين.</div>
       ${sug ? `<div class="flex flex-wrap gap-1.5 items-center">هل تقصد: ${sug}</div>` : ''}</div>`;
@@ -112,7 +112,7 @@ function anPreviewHtml(d) {
   const ctx = d.context && d.tokens_in + d.max_output_tokens > d.context
     ? `<div class="text-rose-700">⚠️ الحجم يتجاوز سياق الموديل (${anFmt(d.context)} توكن) — خفّض عدد النصوص من الإعدادات.</div>` : '';
   const cost = d.cost_usd ? ` · التكلفة التقريبية: <b>$${d.cost_usd.input}</b> مدخلات، حتى <b>$${d.cost_usd.max}</b> كحد أقصى` : '';
-  const stat = (label, v, tone) => `<div class="rounded-xl border ${tone || 'border-[#d7e3f4] bg-[#f8fbff]'} px-3 py-2"><div class="text-[10px] text-slate-500 font-bold">${label}</div><div class="text-base font-extrabold text-[#102a56] num">${v}</div></div>`;
+  const stat = (label, v, tone) => `<div class="rounded-xl border ${tone || 'border-[#d7e3f4] bg-soft'} px-3 py-2"><div class="text-[10px] text-slate-500 font-bold">${label}</div><div class="text-base font-extrabold text-ink num">${v}</div></div>`;
   const top = (d.top_texts || []).map(t => `<div class="flex gap-2 items-start py-1.5 border-b border-slate-100 last:border-0">
       <span class="an-ref shrink-0">${t.id}</span>
       <span class="shrink-0 text-[10px] font-bold text-slate-500 num">×${t.ads} · ${t.active} نشط · ${t.max_days} يوم</span>
@@ -121,7 +121,7 @@ function anPreviewHtml(d) {
     ? `<div class="p-2.5 rounded-xl bg-rose-50 text-rose-700 font-bold">⚠️ ${escT(d.ready_error)} — ${isAdmin() ? 'اضبطه من الإعدادات ← الذكاء الاصطناعي.' : 'اطلب من المسؤول ضبطه.'}</div>` : '';
   const quota = d.quota_left != null ? ` · متبقٍ اليوم: <b>${d.quota_left}</b>` : '';
   return `<div class="space-y-3 text-xs">
-    <div class="font-bold text-slate-700">المتجر: <span class="font-mono text-blue-700" dir="ltr">${escT(s.host)}</span> · ${escT(s.platform || '')}
+    <div class="font-bold text-slate-700">المتجر: <span class="font-mono text-brand-ink" dir="ltr">${escT(s.host)}</span> · ${escT(s.platform || '')}
       · أول إطلاق ${escT(d.first_launch || '—')} · آخر إطلاق ${escT(d.last_launch || '—')}</div>
     <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
       ${stat('إعلانات موجودة', anFmt(d.ads_found))}
@@ -201,12 +201,12 @@ function anProductsHtml(products) {
     running_winner: 'bg-emerald-50 text-emerald-700', finished_winner: 'bg-sky-50 text-sky-800',
     test_success_waiting: 'bg-violet-50 text-violet-700', running: 'bg-slate-50 text-slate-700',
     finished_small: 'bg-sky-50 text-sky-700', failed_test: 'bg-rose-50 text-rose-700'}[s] || 'bg-amber-50 text-amber-800');
-  const inp = 'bg-white border border-[#b7c9e2] rounded-lg px-2 py-1 text-xs num';
+  const inp = 'bg-white border border-line rounded-lg px-2 py-1 text-xs num';
   const rows = products.map(p => {
     const c = anLoadCost(p.path) || {};
     return `<tr class="border-b border-slate-100 last:border-0 align-top" data-path="${escT(p.path)}">
       <td class="py-1.5 pe-2"><span class="px-2 py-0.5 rounded-lg font-bold whitespace-nowrap ${tone(p.stage)}" title="${escT(p.meaning || '')}">${escT(p.label || '—')}</span></td>
-      <td class="py-1.5 pe-2 max-w-[220px]"><div class="truncate" dir="ltr">${p.url ? `<a href="${escT(p.url)}" target="_blank" rel="noopener nofollow" class="font-mono text-blue-700 hover:underline">${escT(p.path)}</a>` : `<span class="font-mono">${escT(p.path)}</span>`}</div>
+      <td class="py-1.5 pe-2 max-w-[220px]"><div class="truncate" dir="ltr">${p.url ? `<a href="${escT(p.url)}" target="_blank" rel="noopener nofollow" class="font-mono text-brand-ink hover:underline">${escT(p.path)}</a>` : `<span class="font-mono">${escT(p.path)}</span>`}</div>
         <div class="num text-[10px] text-slate-500 whitespace-nowrap">${anFmt(p.ads)} إعلان · ${anFmt(p.active)} نشط · ${anFmt(p.max_days)} يوم</div></td>
       <td class="py-1.5 pe-2"><input type="number" min="100" step="100" placeholder="سعر المنافس" value="${p.price || ''}"
         data-src="${escT(p.price_source || '')}" oninput="this.dataset.src='manual'; anRecalcRow(this.closest('tr'))"
@@ -226,11 +226,11 @@ function anProductsHtml(products) {
   setTimeout(anRecalcAll, 0);
   return `<div class="rounded-xl border border-[#d7e3f4] p-3 space-y-2">
     <div class="flex items-center gap-2 flex-wrap">
-      <div class="font-extrabold text-[#102a56]">📦 منتجات المتجر: السوق، السعر، وكلفتك</div>
+      <div class="font-extrabold text-ink">📦 منتجات المتجر: السوق، السعر، وكلفتك</div>
       <label class="ms-auto text-xs font-bold text-slate-600 flex items-center gap-1.5">سعر الكيلو جواً
         <input id="an-kg-rate" type="number" min="500" step="100" value="${anFmtRaw(localStorage.getItem('an-kg-rate') || anCostModel.kg_rate)}"
           oninput="localStorage.setItem('an-kg-rate', this.value); anRecalcAll()" class="w-24 ${inp}"> دج</label>
-      <button type="button" onclick="anFetchPrices(this)" class="bg-white hover:bg-[#eef6ff] border border-[#9fbbe0] text-[#174ea6] rounded-lg px-3 py-1.5 font-bold text-xs">🏷️ جلب أسعار المنافس</button>
+      <button type="button" onclick="anFetchPrices(this)" class="bg-white hover:bg-brand-soft border border-line text-brand-ink rounded-lg px-3 py-1.5 font-bold text-xs">🏷️ جلب أسعار المنافس</button>
     </div>
     <div class="text-[11px] text-slate-500 font-semibold leading-relaxed">«سقف الكلفة» = أقصى كلفة واصلة (شراء + شحن) تترك لك ربح 800 دج بسعر المنافس، بعد ${anFmt(anCostModel.overhead)} دج للتأكيد والريتور والإعلان. ابحث بالصورة في 1688 وأدخل السعر والوزن لتحسب ربحك الحقيقي — أرقامك تُحفظ في متصفحك وتُرسل للتدقيق ولـ Gemini. ${anExt ? `<span class="text-emerald-700">🧩 إضافة Chrome متصلة (v${escT(anExt.version || '')}): أسعار المنافس تُجلب من متصفحك.</span>` : 'أسعار المنافس تُقرأ من متصفحك: ثبّت إضافة Chrome، أو اكتب السعر يدوياً.'}</div>
     <div class="overflow-x-auto"><table class="w-full text-xs"><tbody id="an-products">${rows}</tbody></table></div>
@@ -440,13 +440,13 @@ async function anOpen(id) {
   const usage = d.prompt_tokens != null
     ? ` · ${anFmt(d.prompt_tokens)} + ${anFmt(d.completion_tokens)} توكن` + (d.cost != null ? ` · $${Number(d.cost).toFixed(4)}` : '') : '';
   head.innerHTML = `<div>
-      <div class="font-extrabold text-[#102a56]">${d.kind === 'audit' ? '🧪 تدقيق المنتجات' : 'تقرير'}: <span class="font-mono" dir="ltr">${escT(d.store_domain)}</span></div>
+      <div class="font-extrabold text-ink">${d.kind === 'audit' ? '🧪 تدقيق المنتجات' : 'تقرير'}: <span class="font-mono" dir="ltr">${escT(d.store_domain)}</span></div>
       <div class="text-[11px] text-slate-500 font-semibold mt-0.5">${escT(when)} UTC · ${anFmt(d.ads_count)} إعلان · ${anFmt(d.unique_texts)} نص فريد · <span class="font-mono" dir="ltr">${escT(d.model || '')}</span>${usage}</div>
       ${d.note ? `<div class="text-[11px] text-slate-600 mt-1" dir="auto">📝 ${escT(d.note)}</div>` : ''}
     </div>
     <div class="flex gap-2">
-      ${d.status === 'done' ? `<button onclick="anCopy()" class="text-xs px-3 py-1.5 rounded-lg border border-[#b7c9e2] font-bold text-slate-700 hover:bg-slate-50">📋 نسخ</button>` : ''}
-      <button onclick="document.getElementById('an-report-wrap').classList.add('hidden')" class="text-xs px-3 py-1.5 rounded-lg border border-[#b7c9e2] font-bold text-slate-700 hover:bg-slate-50">✕</button>
+      ${d.status === 'done' ? `<button onclick="anCopy()" class="text-xs px-3 py-1.5 rounded-lg border border-line font-bold text-slate-700 hover:bg-slate-50">📋 نسخ</button>` : ''}
+      <button onclick="document.getElementById('an-report-wrap').classList.add('hidden')" class="text-xs px-3 py-1.5 rounded-lg border border-line font-bold text-slate-700 hover:bg-slate-50">✕</button>
     </div>`;
   if (d.status === 'running') {
     const wait = d.kind === 'audit'
@@ -480,10 +480,10 @@ async function anLoadReports() {
   const rows = d.reports || [];
   if (!rows.length) { box.innerHTML = '<div class="text-slate-400 font-semibold">لا توجد تقارير بعد.</div>'; return; }
   const badge = s => s === 'done' ? '<span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 font-bold">جاهز</span>'
-    : s === 'running' ? '<span class="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 font-bold">⏳ جارٍ</span>'
+    : s === 'running' ? '<span class="px-2 py-0.5 rounded-lg bg-brand-soft text-brand-ink font-bold">⏳ جارٍ</span>'
     : '<span class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 font-bold">فشل</span>';
-  box.innerHTML = rows.map(x => `<div class="flex items-center gap-2 flex-wrap border border-[#e3ecf8] rounded-xl px-3 py-2 hover:bg-[#f8fbff]">
-      <button onclick="anOpen(${x.id})" class="font-mono font-bold text-blue-700 hover:underline" dir="ltr">${escT(x.store_domain)}</button>
+  box.innerHTML = rows.map(x => `<div class="flex items-center gap-2 flex-wrap border border-[#e3ecf8] rounded-xl px-3 py-2 hover:bg-soft">
+      <button onclick="anOpen(${x.id})" class="font-mono font-bold text-brand-ink hover:underline" dir="ltr">${escT(x.store_domain)}</button>
       ${badge(x.status)}
       ${x.provider === 'manual' ? '<span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-700 font-bold">✨ Gemini</span>'
         : x.kind === 'audit' ? '<span class="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 font-bold">🧪 تدقيق</span>' : ''}
@@ -492,7 +492,7 @@ async function anLoadReports() {
       <span class="text-slate-400 font-mono truncate max-w-[220px]" dir="ltr">${escT(x.model || '')}</span>
       ${x.note ? `<span class="text-slate-500 truncate max-w-[260px]" dir="auto">📝 ${escT(x.note)}</span>` : ''}
       <span class="ms-auto flex gap-1.5">
-        <button data-d="${escT(x.store_domain)}" onclick="document.getElementById('an-store').value=this.dataset.d; anPreview()" title="تحليل جديد" class="px-2 py-1 rounded-lg border border-[#b7c9e2] font-bold hover:bg-white">🔄</button>
+        <button data-d="${escT(x.store_domain)}" onclick="document.getElementById('an-store').value=this.dataset.d; anPreview()" title="تحليل جديد" class="px-2 py-1 rounded-lg border border-line font-bold hover:bg-white">🔄</button>
         ${x.status !== 'running' ? `<button onclick="anDelete(${x.id})" title="حذف" class="px-2 py-1 rounded-lg border border-rose-200 text-rose-700 font-bold hover:bg-rose-50">🗑️</button>` : ''}
       </span>
     </div>`).join('');

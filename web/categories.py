@@ -4,7 +4,7 @@ several categories. Every category belongs to one user."""
 from flask import Blueprint, g, jsonify, request
 
 from db import db
-from web.common import login_required
+from web.common import login_required, _scope_user_id
 
 bp = Blueprint("categories", __name__)
 
@@ -77,3 +77,23 @@ def api_category_assign():
         return jsonify({"error": "not found"}), 404
     ids = db.set_item_categories(_uid(), kind, item_id, c.get("category_ids") or [])
     return jsonify({"ok": True, "category_ids": ids})
+
+
+# ── Phase 7: Saved & Alert Rules ─────────────────────────────────────────
+@bp.route("/api/saved/overview", methods=["GET"])
+@login_required
+def api_saved_overview():
+    return jsonify(db.get_saved_overview(_uid(), scope_user_id=_scope_user_id()))
+
+
+@bp.route("/api/alerts/rules", methods=["GET"])
+@login_required
+def api_alert_rules_get():
+    return jsonify(db.get_alert_rules(_uid()))
+
+
+@bp.route("/api/alerts/rules", methods=["PATCH"])
+@login_required
+def api_alert_rules_save():
+    cfg = request.get_json(force=True, silent=True) or {}
+    return jsonify({"ok": True, "rules": db.save_alert_rules(_uid(), cfg)})

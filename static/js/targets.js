@@ -1,11 +1,26 @@
-// ── Competitors (per user) ──
+// ── Competitors (Phase 6 simplified stores + legacy followed targets) ──
 let targetsAll = [];
+let compMode = 'stores';
+let compDays = 30;
+let compStoresAll = [];
+let compActiveDomain = '';
+let compActiveProfile = null;
+let _compSearchTimer = null;
+
+const COMP_COLORS = ['#2c6e63', '#8b4fc9', '#2f6fde', '#ee6b2d', '#d6453d', '#0f766e', '#b45309'];
+
 async function loadTargets() {
   const r = await fetch('/api/targets' + adminUserParam('?')); const d = await r.json();
-  document.getElementById('schedule-off-note').classList.toggle('hidden', !!d.schedule_enabled);
+  const note = document.getElementById('schedule-off-note');
+  if (note) note.classList.toggle('hidden', !!d.schedule_enabled);
   targetsAll = d.targets || [];
+  const fc = document.getElementById('comp-followed-count');
+  if (fc) fc.textContent = targetsAll.length;
   if (typeof catLoad === 'function') await catLoad();
   renderTargets();
+  if (compMode === 'stores') {
+    loadCompetitorStores();
+  }
 }
 
 function renderTargets() {
@@ -128,12 +143,14 @@ async function scanTarget(id) {
 
 function trackDomain(dom) {
   showTab('targets');
+  setCompetitorsMode('followed');
   document.getElementById('new-target-type').value = 'domain';
   document.getElementById('new-target-value').value = dom;
   document.getElementById('new-target-label').value = dom;
 }
 function trackPage(pid, name) {
   showTab('targets');
+  setCompetitorsMode('followed');
   document.getElementById('new-target-type').value = 'page';
   document.getElementById('new-target-value').value = pid;
   document.getElementById('new-target-label').value = name || pid;
@@ -406,5 +423,379 @@ async function openActivity(url, title) {
     document.getElementById('activity-report').innerHTML = msg;
     document.getElementById('activity-ads').innerHTML = msg;
     document.getElementById('activity-timeline').innerHTML = msg;
+  }
+}
+
+// ── Phase 6: Simplified Competitors UI ────────────────────────────────
+function setCompetitorsMode(mode) {
+  compMode = mode === 'followed' ? 'followed' : 'stores';
+  document.getElementById('comp-stores-panel')?.classList.toggle('hidden', compMode !== 'stores');
+  document.getElementById('comp-followed-panel')?.classList.toggle('hidden', compMode !== 'followed');
+  document.getElementById('comp-days-seg')?.classList.toggle('hidden', compMode !== 'stores');
+  document.getElementById('comp-mode-stores')?.classList.toggle('on', compMode === 'stores');
+  document.getElementById('comp-mode-followed')?.classList.toggle('on', compMode === 'followed');
+  if (compMode === 'stores' && !compStoresAll.length) loadCompetitorStores();
+}
+
+function setCompetitorsDays(days) {
+  compDays = [7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+  document.querySelectorAll('#comp-days-seg button[data-days]').forEach(btn => {
+    btn.classList.toggle('on', Number(btn.dataset.days) === compDays);
+  });
+  loadCompetitorStores();
+  if (compActiveDomain) openCompetitorProfile(compActiveDomain, false);
+}
+
+function scheduleCompetitorsReload() {
+  clearTimeout(_compSearchTimer);
+  _compSearchTimer = setTimeout(() => loadCompetitorStores(), 220);
+}
+
+function _compStatusBadge(code) {
+  if (code === 'fast_growing') return '<span class="v g">يكبر بسرعة</span>';
+  if (code === 'growing') return '<span class="v g">يكبر</span>';
+  if (code === 'new') return '<span class="v a">جديد</span>';
+  if (code === 'falling') return '<span class="v r">يطيح</span>';
+  return '<span class="v b">مستقر</span>';
+}
+
+function _compSparkColor(code) {
+  if (code === 'fast_growing' || code === 'growing') return '#1f9d55';
+  if (code === 'new') return '#ee6b2d';
+  if (code === 'falling') return '#d6453d';
+  return '#2f6fde';
+}
+
+function _compSummaryHtml(s) {
+  const hero = s.hero_title ? escT(s.hero_title.slice(0, 34)) : '';
+  const prods = Number(s.products_count || 1);
+  const act = Number(s.active_ads || 0);
+  const days = Math.max(1, Number(s.max_days || 1));
+  const newP = Number(s.new_ads_period || 0);
+
+  if (s.status === 'falling') {
+    if (act === 0) return 'حبس كل الإعلانات — <b>ما تقلدوش</b> حالياً.';
+    return `حبس أغلب الإعلانات (بقي <b>${act} نشط</b>) — ما تقلدوش حالياً.`;
+  }
+  if (s.status === 'new') {
+    return hero
+      ? `متجر عمرو <b>${days} يوم</b>، دخل بقوة على <b>${hero}</b>.`
+      : `متجر جديد عمرو <b>${days} يوم</b>، بدأ بـ <b>${act} إعلان</b> نشط.`;
+  }
+  if (s.status === 'fast_growing' || s.status === 'growing') {
+    if (hero && prods <= 2) return `يركز على <b>${hero}</b> — ${act} إعلان نشط (+${Math.max(0, Number(s.growth_pct || 0))}%).`;
+    if (newP >= 3) return `يجرب <b>${newP} إعلانات جديدة</b> في ${compDays} يوم عبر ${prods} منتجات.`;
+    return hero
+      ? `يركز على <b>${hero}</b> عبر ${act} إعلان نشط.`
+      : `يكبر بـ <b>${act} إعلان نشط</b> على ${prods} منتجات.`;
+  }
+  if (prods >= 2 && days >= 14) {
+    return `نفس <b>${prods} منتجات</b> منذ ${days} يوم — رابح ومستقر.`;
+  }
+  return hero
+    ? `شغّال على <b>${hero}</b> منذ ${days} يوم (${act} إعلان نشط).`
+    : `شغّال على <b>${prods} منتج</b> منذ ${days} يوم (${act} إعلان نشط).`;
+}
+
+async function loadCompetitorStores() {
+  const body = document.getElementById('comp-stores-body');
+  if (!body) return;
+  const search = (document.getElementById('comp-search')?.value || '').trim();
+  const niche = (document.getElementById('comp-niche-filter')?.value || '').trim();
+  const status = (document.getElementById('comp-status-filter')?.value || '').trim();
+  const qs = new URLSearchParams({ days: String(compDays), search, niche, status });
+  const adm = adminUserParam('&');
+  try {
+    const r = await fetch('/api/competitors/stores?' + qs.toString() + adm, { credentials: 'same-origin' });
+    const d = await r.json();
+    compStoresAll = d.stores || [];
+    const sc = document.getElementById('comp-stores-count');
+    if (sc) sc.textContent = compStoresAll.length;
+
+    // Populate niche dropdown once / keep current selection
+    const nSel = document.getElementById('comp-niche-filter');
+    if (nSel && Array.isArray(d.niches)) {
+      const cur = nSel.value;
+      const opts = ['<option value="">📦 الفئة: الكل</option>'].concat(
+        d.niches.map(n => `<option value="${escT(n.slug)}">${escT(n.name)}</option>`)
+      );
+      nSel.innerHTML = opts.join('');
+      if (cur) nSel.value = cur;
+    }
+
+    if (!compStoresAll.length) {
+      body.innerHTML = '<div class="p-8 text-center text-sm text-muted font-semibold">لا توجد متاجر مطابقة لهذا الفلتر. جرّب توسيع البحث أو اسحب إعلانات جديدة من مركز السحب.</div>';
+      document.getElementById('comp-profile-wrap')?.classList.add('hidden');
+      return;
+    }
+
+    body.innerHTML = compStoresAll.map((s, idx) => {
+      const col = COMP_COLORS[idx % COMP_COLORS.length];
+      const init = (s.store_domain || s.page_name || 'M').replace(/^www\./, '').charAt(0).toUpperCase() || 'M';
+      const sparkColor = _compSparkColor(s.status);
+      const sparkHtml = (window.AdsUI && Array.isArray(s.spark) && s.spark.length >= 2)
+        ? window.AdsUI.sparkline(s.spark, sparkColor)
+        : '';
+      const pct = Number(s.growth_pct || 0);
+      const pctCls = s.status === 'falling' ? 'text-rose-600' : (pct > 0 || s.status === 'new' ? 'text-[#1f9d55]' : 'text-muted');
+      const pctText = s.status === 'new' ? 'جديد' : `${pct > 0 ? '+' : ''}${pct}%`;
+      const isSel = compActiveDomain && compActiveDomain === s.store_domain;
+      const subLabel = s.niche_name || (s.page_name && s.page_name !== s.store_domain ? s.page_name : `${s.products_count || 1} منتج`);
+
+      return `<div class="comp-row ${isSel ? 'selected' : ''}" data-domain="${escT(s.store_domain)}">
+        <div class="comp-who">
+          <div class="lg" style="background:${col}">${escT(init)}</div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <b class="text-sm text-ink truncate" dir="ltr">${escT(s.store_domain)}</b>
+              ${s.tracked ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-soft text-brand-ink font-bold shrink-0" title="متابَع تلقائياً">🔔</span>' : ''}
+            </div>
+            <small class="text-xs text-muted block truncate">${escT(subLabel)}</small>
+          </div>
+        </div>
+        <div>${_compStatusBadge(s.status)}</div>
+        <b class="text-sm text-ink num comp-col-ads">${Number(s.active_ads || 0)}</b>
+        <div class="comp-col-trend flex items-center gap-2">
+          <div class="flex-1 min-w-0">${sparkHtml}</div>
+          <span class="text-xs font-bold num shrink-0 ${pctCls}">${escT(pctText)}</span>
+        </div>
+        <span class="comp-say">${_compSummaryHtml(s)}</span>
+        <button type="button" class="comp-go" data-domain="${escT(s.store_domain)}" onclick="openCompetitorProfile(this.dataset.domain, true)">افتح ←</button>
+      </div>`;
+    }).join('');
+
+    const tbl = document.getElementById('comp-stores-table');
+    if (tbl && window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+      window.AdsUI.drawSparks(tbl);
+    }
+
+    // Auto-open the currently selected store or the top store so the profile preview is immediately visible
+    const targetDom = (compActiveDomain && compStoresAll.some(x => x.store_domain === compActiveDomain))
+      ? compActiveDomain
+      : compStoresAll[0].store_domain;
+    if (targetDom) openCompetitorProfile(targetDom, false);
+  } catch (_e) {
+    body.innerHTML = '<div class="p-8 text-center text-sm text-rose-600 font-semibold">تعذر تحميل قائمة المنافسين.</div>';
+  }
+}
+
+function _formatCadence(hours) {
+  if (hours == null || !Number.isFinite(Number(hours))) return '—';
+  const h = Number(hours);
+  if (h < 24) return `${Math.max(1, Math.round(h))} ساعات`;
+  const d = Math.round(h / 24);
+  if (d === 1) return 'يوم واحد';
+  if (d === 2) return 'يومين';
+  return `${d} أيام`;
+}
+
+function _compFeaturedRow(ad, badgeText, badgeTone) {
+  if (!ad) return '';
+  if (typeof adCache === 'object' && adCache) adCache[String(ad.ad_id)] = ad;
+  const title = (typeof productTitleFromAd === 'function') ? productTitleFromAd(ad) : (ad.body || ad.page_name || 'منتج').slice(0, 48);
+  const g = ad.group || {};
+  const days = Math.max(Number(ad.days_active || 1), Number(g.max_days || 0));
+  const cnt = Number(g.count || 1);
+  const img = ad.preview_image_url
+    ? `<img src="${escT(ad.preview_image_url)}" alt="" loading="lazy">`
+    : (badgeTone === 'g' ? '🏆' : (badgeTone === 'b' ? '🔁' : (badgeTone === 'r' ? '⏹' : '📦')));
+  const meta = badgeTone === 'r'
+    ? `جرّبو ${days} يوم وتوقف (${cnt} إعلان)`
+    : (badgeTone === 'b' ? `رجع بعد توقف · ${cnt} إعلان` : `${days} يوم · ${cnt} إعلان`);
+  return `<button type="button" class="comp-hero-prod" data-ad-id="${escT(ad.ad_id)}" onclick="openAdDetails(this.dataset.adId)">
+    <div class="ic">${img}</div>
+    <div class="min-w-0 flex-1">
+      <b class="text-sm text-ink block truncate">${escT(title)}</b>
+      <div class="text-xs text-muted mt-0.5">${escT(meta)}</div>
+    </div>
+    <span class="v ${badgeTone} shrink-0">${escT(badgeText)}</span>
+  </button>`;
+}
+
+async function openCompetitorProfile(domain, shouldScroll) {
+  const dom = String(domain || '').trim().toLowerCase();
+  if (!dom) return;
+  compActiveDomain = dom;
+
+  // Highlight selected row in table
+  document.querySelectorAll('#comp-stores-body .comp-row').forEach(row => {
+    row.classList.toggle('selected', row.dataset.domain === dom);
+  });
+
+  const wrap = document.getElementById('comp-profile-wrap');
+  if (!wrap) return;
+  wrap.classList.remove('hidden');
+  document.getElementById('comp-prof-name').textContent = dom;
+  document.getElementById('comp-prof-page').textContent = '';
+
+  const adm = adminUserParam('&');
+  try {
+    const r = await fetch(`/api/competitors/store?domain=${encodeURIComponent(dom)}&days=${compDays}${adm}`, { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const p = await r.json();
+    compActiveProfile = p;
+
+    document.getElementById('comp-prof-name').textContent = p.store_domain || dom;
+    const pgEl = document.getElementById('comp-prof-page');
+    if (pgEl) pgEl.textContent = (p.page_name && p.page_name !== p.store_domain) ? `(${p.page_name})` : '';
+
+    // Watch button state
+    const wBtn = document.getElementById('comp-prof-watch-btn');
+    if (wBtn) {
+      if (p.tracked) {
+        wBtn.textContent = '✓ مراقَب تلقائياً';
+        wBtn.className = 'px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold transition';
+      } else {
+        wBtn.textContent = '🔔 راقب هذا المتجر';
+        wBtn.className = 'px-3.5 py-2 rounded-xl border border-line bg-white hover:border-brand text-xs font-bold text-ink transition';
+      }
+    }
+    if (typeof applyAdminVisibility === 'function') applyAdminVisibility();
+
+    // 4 KPIs
+    const k = p.kpis || {};
+    const lastDays = k.last_launch_days_ago;
+    const lastLabel = lastDays === 0 ? 'آخر إعلان: اليوم'
+      : (lastDays === 1 ? 'آخر إعلان: أمس'
+        : (lastDays != null ? `آخر إعلان: قبل ${lastDays} يوم` : '—'));
+    const kpiBox = document.getElementById('comp-prof-kpis');
+    if (kpiBox && window.AdsUI && typeof window.AdsUI.kpiCard === 'function') {
+      kpiBox.innerHTML = [
+        window.AdsUI.kpiCard({
+          label: 'إعلانات نشطة',
+          value: fmtNum(k.active_ads),
+          delta: k.new_ads_7d > 0 ? `▲ ${fmtNum(k.new_ads_7d)} في 7 أيام` : `من أصل ${fmtNum(k.total_ads)} إعلان`,
+          deltaTone: k.new_ads_7d > 0 ? 'up' : 'neutral',
+        }),
+        window.AdsUI.kpiCard({
+          label: 'منتجات يبيعها',
+          value: fmtNum(k.products_count),
+          delta: k.winning_products_count > 0 ? `${fmtNum(k.winning_products_count)} منها رابحة` : 'كلها قيد المتابعة',
+          deltaTone: k.winning_products_count > 0 ? 'up' : 'neutral',
+        }),
+        window.AdsUI.kpiCard({
+          label: `إعلانات جديدة / ${p.days || compDays} يوم`,
+          value: fmtNum(k.new_ads_period),
+          delta: k.new_ads_period >= 5 ? 'يجدد بزاف = يختبر' : 'وتيرة هادئة',
+          deltaTone: 'neutral',
+        }),
+        window.AdsUI.kpiCard({
+          label: 'ينشر كل',
+          value: _formatCadence(k.cadence_hours),
+          delta: lastLabel,
+          deltaTone: 'neutral',
+        }),
+      ].join('');
+    }
+
+    // Activity chart
+    const tl = p.timeline || {};
+    const pts = tl.points || [];
+    const dates = tl.dates || [];
+    const chartEl = document.getElementById('comp-prof-chart');
+    const axisEl = document.getElementById('comp-prof-chart-axis');
+    const metaEl = document.getElementById('comp-prof-chart-meta');
+    if (metaEl) metaEl.textContent = `الذروة: ${fmtNum(tl.max_active || 0)} إعلان نشط · آخر ${p.days || compDays} يوم`;
+    if (chartEl) {
+      chartEl.innerHTML = pts.length >= 2
+        ? `<svg class="spark" style="height:150px" data-pts="${escT(pts.join(','))}" data-color="#ee6b2d"></svg>`
+        : '<div class="py-12 text-center text-xs text-muted">لا توجد بيانات كافية لرسم المنحنى بعد.</div>';
+    }
+    if (axisEl) {
+      const d0 = dates[0] || '';
+      const dMid = dates[Math.floor(dates.length / 2)] || '';
+      const dEnd = dates[dates.length - 1] || '';
+      axisEl.innerHTML = dates.length >= 2
+        ? `<span>${escT(d0)}</span><span>${escT(dMid)}</span><span>${escT(dEnd)}</span>`
+        : '';
+    }
+
+    // Featured products: Hero, Comeback, Failed (+ other products if comeback/failed absent)
+    const f = p.featured || {};
+    const prodBox = document.getElementById('comp-prof-products');
+    if (prodBox) {
+      const rows = [];
+      if (f.hero) rows.push(_compFeaturedRow(f.hero, 'البطل', 'g'));
+      if (f.comeback) rows.push(_compFeaturedRow(f.comeback, 'رجع', 'b'));
+      if (f.failed) rows.push(_compFeaturedRow(f.failed, 'فشل', 'r'));
+      if (rows.length < 3 && Array.isArray(f.others)) {
+        f.others.slice(0, 3 - rows.length).forEach(o => {
+          const code = (o.group && o.group.state && o.group.state.code) || '';
+          const v = (window.AdsUI && window.AdsUI.verdictInfo) ? window.AdsUI.verdictInfo(code) : { tone: 'a', label: 'شغّال' };
+          rows.push(_compFeaturedRow(o, v.label, v.tone));
+        });
+      }
+      if (!f.comeback && !f.failed && rows.length <= 1) {
+        rows.push('<div class="text-xs text-muted pt-3 border-t border-dashed border-line">لا توجد منتجات راجعة أو فاشلة مسجلة لهذا المتجر بعد.</div>');
+      }
+      prodBox.innerHTML = rows.length
+        ? rows.join('')
+        : '<div class="py-6 text-center text-xs text-muted">لا توجد منتجات مسجلة لهذا المتجر بعد.</div>';
+    }
+
+    if (window.AdsUI && typeof window.AdsUI.drawSparks === 'function') {
+      window.AdsUI.drawSparks(wrap);
+    }
+    if (shouldScroll) {
+      wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } catch (_e) {}
+}
+
+async function watchActiveCompetitor() {
+  if (!compActiveProfile || !compActiveProfile.store_domain) return;
+  if (compActiveProfile.tracked) {
+    setCompetitorsMode('followed');
+    return;
+  }
+  const dom = compActiveProfile.store_domain;
+  const label = compActiveProfile.page_name && compActiveProfile.page_name !== dom
+    ? `${compActiveProfile.page_name} (${dom})` : dom;
+  const r = await fetch('/api/targets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'domain',
+      target_value: dom,
+      label: label.slice(0, 110),
+      interval_hours: 12,
+      country: 'DZ',
+      skip_initial_scan: true,
+    }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.ok) {
+    alert(d.error || 'تعذرت إضافة المتجر للمتابعة التلقائية');
+    return;
+  }
+  compActiveProfile.tracked = true;
+  compActiveProfile.target_id = d.target_id;
+  await loadTargets();
+  await openCompetitorProfile(dom, false);
+}
+
+function openActiveCompetitorBank() {
+  if (!compActiveDomain) return;
+  if (typeof openBankForStore === 'function') openBankForStore(compActiveDomain);
+}
+
+function scrapeActiveCompetitor() {
+  if (!compActiveDomain) return;
+  if (typeof showTab === 'function') showTab('jobs');
+  const inp = document.getElementById('scrape-input');
+  if (inp) {
+    inp.value = compActiveDomain;
+    inp.focus();
+    if (typeof scheduleInspect === 'function') scheduleInspect();
+  }
+}
+
+function openCompetitorStore(domain) {
+  compActiveDomain = String(domain || '').trim().toLowerCase();
+  compMode = 'stores';
+  if (typeof showTab === 'function') showTab('targets');
+  setCompetitorsMode('stores');
+  if (compActiveDomain) {
+    setTimeout(() => openCompetitorProfile(compActiveDomain, true), 150);
   }
 }

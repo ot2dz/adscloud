@@ -93,6 +93,7 @@ def _view(j: dict, labels: dict, names: dict) -> dict:
             "completed", "slices_total", "slices_ok", "start_date_min", "start_date_max", "verdict")
     out = {k: j.get(k) for k in keep}
     out.update(kind=kind, title=title, summary=summary, url=j.get("url") or "", market=j.get("market") or "dz",
+               query=q, page_id=pid, target_id=j.get("target_id"),
                started_at=j.get("first_started_at") or j.get("started_at"),
                by_user=(j.get("source") or "") in USER_SOURCES, resumable=bool(j.get("checkpoint")))
     return out
@@ -167,6 +168,7 @@ def live(*managers) -> dict:
             log = st.get("log") or []
             out[str(st["job_id"])] = {"scraped": st.get("scraped", 0), "scanned": st.get("scanned", 0),
                                       "reported": st.get("reported"), "steps": st.get("steps"),
+                                      "stores": st.get("stores", 0),
                                       "last": str(log[-1]) if log else "", "line": m.check_line}
     return out
 

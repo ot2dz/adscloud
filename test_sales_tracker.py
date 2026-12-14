@@ -409,6 +409,32 @@ class ApiTest(unittest.TestCase):
         probes = c.get(f"/api/sales/admin/stores/{sid}/probes?days=7").get_json()["probes"]
         self.assertTrue(any("cod_order_too_soon" in (p.get("error") or "") for p in probes))
 
+    def test_otp_store_is_retried_after_four_hours(self):
+        """An SMS-code refusal is recorded as 'otp' with a plain reason, and the
+        scheduler retries that store 4 hours later instead of never again."""
+        from unittest import mock
+        from datetime import datetime, timedelta, timezone
+        import web.sales as sales_web
+        sid = db.add_lf_store(store_host="otp.myecomsite.net",
+                              product_url="https://otp.myecomsite.net/P",
+                              account_id="1", enabled=1)
+        err = st.OtpRequired("otp", key="validation.invalid_otp_phone_number",
+                             stage="تنفيذ الطلب (checkoutExecute)")
+        with mock.patch("web.sales.sales_tracker.probe", side_effect=err):
+            res = sales_web.probe_store(db.get_lf_store(sid))
+        self.assertEqual(res["code"], "otp")
+        row = db.get_lf_store(sid)
+        self.assertEqual(row["last_probe_status"], "otp")
+        self.assertEqual(row["last_error"], sales_web.OTP_MESSAGE)
+        self.assertNotIn("invalid_otp", row["last_error"])
+
+        checked = datetime.fromisoformat(row["last_checked_at"])
+        if checked.tzinfo is None:
+            checked = checked.replace(tzinfo=timezone.utc)
+        due_ids = lambda t: [s["id"] for s in db.lf_due_stores(now=t)]
+        self.assertNotIn(sid, due_ids(checked + timedelta(hours=3)))
+        self.assertIn(sid, due_ids(checked + timedelta(hours=4, minutes=1)))
+
     def test_rejects_non_lightfunnels(self):
         c = self._client()
         from unittest import mock
