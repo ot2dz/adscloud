@@ -6,7 +6,7 @@ from flask import Blueprint, g, jsonify, request
 from db import db
 from scrape_manager import WINNING_MODE
 from background import _queue_winning_check
-from web.common import admin_required, login_required, _scope_user_id
+from web.common import admin_required, login_required, _personal_scope_user_id
 
 logger = logging.getLogger("web_app")
 
@@ -18,7 +18,7 @@ def _own_product(wid: int):
     row = db.get_winning_product(wid)
     if not row:
         return None
-    if g.user.get("role") == "admin" or int(row["user_id"]) == int(g.user["id"]):
+    if int(row["user_id"]) == _personal_scope_user_id():
         return row
     return None
 
@@ -28,7 +28,7 @@ def _own_product(wid: int):
 def api_winning_list():
     s = db.get_settings()
     return jsonify({
-        "products": db.list_winning_products(user_id=_scope_user_id()),
+        "products": db.list_winning_products(user_id=_personal_scope_user_id()),
         "stages": list(db.WINNING_STAGES),
         "last_check": s.get("winning_check_last", ""),
         "check_open": db.has_open_mode_job(WINNING_MODE),

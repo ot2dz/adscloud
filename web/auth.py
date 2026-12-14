@@ -23,7 +23,7 @@ from background import _queue_month_scrape, _queue_status_check
 from web.common import (
     SESSION_DAYS, _start_session, _int_arg, _client_ip, _audit,
     _login_blocked, _check_credentials, _registration_open,
-    login_required, admin_required, _scope_user_id,
+    login_required, admin_required, _scope_user_id, _primary_admin_id, _is_primary_admin,
     LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, LOGIN_WINDOW_MIN,
     REGISTER_MAX_PER_IP_HOUR, MIN_PASSWORD_LEN,
 )
@@ -47,6 +47,7 @@ def api_auth_me():
             "id": user["id"],
             "email": user["email"],
             "role": user["role"],
+            "is_primary_admin": _is_primary_admin(user),
         }
     })
 
@@ -72,6 +73,7 @@ def api_auth_login():
             "id": user["id"],
             "email": user["email"],
             "role": user["role"],
+            "is_primary_admin": _is_primary_admin(user),
         }
     })
 
@@ -172,6 +174,8 @@ def api_admin_users():
 def api_admin_toggle_user_status(user_id):
     if user_id == int(g.user["id"]):
         return jsonify({"ok": False, "error": "لا يمكنك تعطيل حسابك الحالي"}), 400
+    if user_id == _primary_admin_id() and not _is_primary_admin():
+        return jsonify({"ok": False, "error": "لا يمكن تعديل حساب المدير الرئيسي"}), 403
     user = db.get_user_by_id(user_id)
     if not user:
         return jsonify({"ok": False, "error": "المستخدم غير موجود"}), 404
@@ -186,6 +190,8 @@ def api_admin_toggle_user_status(user_id):
 def api_admin_update_user_role(user_id):
     if user_id == int(g.user["id"]):
         return jsonify({"ok": False, "error": "لا يمكنك تغيير رتبة حسابك الحالي"}), 400
+    if user_id == _primary_admin_id() and not _is_primary_admin():
+        return jsonify({"ok": False, "error": "لا يمكن تعديل حساب المدير الرئيسي"}), 403
     data = request.get_json(force=True, silent=True) or {}
     new_role = "admin" if data.get("role") == "admin" else "user"
     target = db.get_user_by_id(user_id)
@@ -201,6 +207,8 @@ def api_admin_update_user_role(user_id):
 def api_admin_delete_user(user_id):
     if user_id == int(g.user["id"]):
         return jsonify({"ok": False, "error": "لا يمكنك حذف حسابك الحالي"}), 400
+    if user_id == _primary_admin_id() and not _is_primary_admin():
+        return jsonify({"ok": False, "error": "لا يمكن حذف حساب المدير الرئيسي"}), 403
     target = db.get_user_by_id(user_id)
     db.delete_user(user_id)
     _audit("user_deleted", f"target={(target or {}).get('email', user_id)}")
@@ -231,6 +239,8 @@ def api_admin_create_user():
 @admin_required
 def api_admin_sign_out_user(user_id):
     """Force a user out everywhere: dashboard sessions and extension tokens."""
+    if user_id == _primary_admin_id() and not _is_primary_admin():
+        return jsonify({"ok": False, "error": "لا يمكن إخراج حساب المدير الرئيسي"}), 403
     target = db.get_user_by_id(user_id)
     if not target:
         return jsonify({"ok": False, "error": "المستخدم غير موجود"}), 404

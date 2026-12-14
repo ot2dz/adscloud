@@ -3571,7 +3571,8 @@ class Database:
         }
 
     def get_competitor_store_profile(self, domain: str, days: int = 30,
-                                     user_id: Optional[int] = None) -> Optional[dict]:
+                                     user_id: Optional[int] = None,
+                                     watch_user_id: Optional[int] = None) -> Optional[dict]:
         """Detailed Phase 6 store profile: 4 KPIs, activity timeline, and
         hero / comeback / failed product cards (full ad-group objects)."""
         dom = (domain or "").strip().lower()
@@ -3655,10 +3656,11 @@ class Database:
             used_ids.add(str(failed.get("ad_id")))
         others = [g_ad for g_ad in groups if str(g_ad.get("ad_id")) not in used_ids][:4]
 
-        # Check if followed
+        # Check if followed (scoped to the caller's personal watch list when given)
         target_id = None
         page_id = str(ad_rows[0].get("page_id") or "")
-        for t in self.list_competitors(user_id=user_id):
+        watch_uid = watch_user_id if watch_user_id is not None else user_id
+        for t in self.list_competitors(user_id=watch_uid):
             tt = str(t.get("type") or "").lower()
             tv = str(t.get("target_value") or "").strip().lower()
             if tv.startswith("www."):

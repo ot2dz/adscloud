@@ -4,7 +4,7 @@ several categories. Every category belongs to one user."""
 from flask import Blueprint, g, jsonify, request
 
 from db import db
-from web.common import login_required, _scope_user_id
+from web.common import login_required, _personal_scope_user_id
 
 bp = Blueprint("categories", __name__)
 
@@ -83,7 +83,7 @@ def api_category_assign():
 @bp.route("/api/saved/overview", methods=["GET"])
 @login_required
 def api_saved_overview():
-    return jsonify(db.get_saved_overview(_uid(), scope_user_id=_scope_user_id()))
+    return jsonify(db.get_saved_overview(_uid(), scope_user_id=_personal_scope_user_id()))
 
 
 @bp.route("/api/alerts/rules", methods=["GET"])

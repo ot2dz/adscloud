@@ -24,7 +24,7 @@ from background import _queue_month_scrape, _queue_status_check
 from web.common import (
     SESSION_DAYS, _start_session, _int_arg, _client_ip, _audit,
     _login_blocked, _check_credentials, _registration_open,
-    login_required, admin_required, _scope_user_id,
+    login_required, admin_required, _scope_user_id, _is_primary_admin,
     LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, LOGIN_WINDOW_MIN,
     REGISTER_MAX_PER_IP_HOUR, MIN_PASSWORD_LEN,
 )
@@ -339,6 +339,17 @@ def _worker_ok() -> bool:
     return _token_matches(provided, _worker_token())
 
 
+def _filter_jobs_for_caller(rows: list[dict], my_target_ids: set[int]) -> list[dict]:
+    """Hide other admins' private competitor-target jobs from secondary admins
+    while keeping all market-wide jobs (target_id is None) and the caller's own."""
+    out = []
+    for r in rows or []:
+        tid = r.get("target_id")
+        if tid is None or int(tid) in my_target_ids:
+            out.append(r)
+    return out
+
+
 @bp.route("/api/jobs", methods=["GET"])
 @admin_required
 def api_jobs():
@@ -349,6 +360,14 @@ def api_jobs():
     hist = jobs_view.history(db, group=request.args.get("group", "mine"), verdict=request.args.get("verdict", ""),
                              q=request.args.get("q", "")[:200], offset=_int_arg("offset", 0),
                              limit=_int_arg("limit", jobs_view.PAGE))
+    if not _is_primary_admin():
+        my_tids = {int(t["id"]) for t in db.list_competitors(user_id=int(g.user["id"]))}
+        running = _filter_jobs_for_caller(running, my_tids)
+        waiting = _filter_jobs_for_caller(waiting, my_tids)
+        if isinstance(hist, dict) and isinstance(hist.get("jobs"), list):
+            hist = dict(hist)
+            hist["jobs"] = _filter_jobs_for_caller(hist["jobs"], my_tids)
+            hist["total"] = len(hist["jobs"])
     return jsonify({"running": running, "waiting": waiting, "history": hist,
                     "groups": jobs_view.group_badges(db), "live": jobs_view.live(manager, check_manager),
                     "expand_days": jobs_view.expand_days(db) if hist["group"] == "expand" else []})

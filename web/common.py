@@ -71,6 +71,21 @@ def _is_admin_user(user) -> bool:
     return bool(user) and user.get("role") == "admin"
 
 
+def _primary_admin_id() -> Optional[int]:
+    """The oldest admin account (owner). Only the primary admin may switch
+    into another user's view or modify/disable the owner account."""
+    row = db._query_one("SELECT MIN(id) AS id FROM users WHERE role = 'admin'")
+    return int(row["id"]) if row and row.get("id") is not None else None
+
+
+def _is_primary_admin(user=None) -> bool:
+    u = user if user is not None else getattr(g, "user", None)
+    if not _is_admin_user(u):
+        return False
+    pid = _primary_admin_id()
+    return pid is not None and int(u["id"]) == pid
+
+
 def _scan_allowed(user) -> bool:
     """Count one manual scan; False when a non-admin used up the hourly quota."""
     if _is_admin_user(user):
@@ -132,16 +147,32 @@ def admin_required(f):
 
 
 def _scope_user_id():
-    """Whose data the current dashboard request may see.
+    """Whose market/ads data the current dashboard request may see.
 
-    A regular user only ever sees their own saves and tracked pages. An admin
-    sees everything, or one user's data when ``?user_id=`` is given.
+    A regular user only ever sees their own saves and tracked pages. Any admin
+    sees all market ads; only the primary admin may pick another user's view
+    via ``?user_id=``.
     """
     # Identity and role come from the server-side session (g.user), never
-    # from the request: only an admin may pick another user's view.
+    # from the request: only the primary admin may pick another user's view.
     if g.user.get("role") == "admin":
+        if _is_primary_admin():
+            raw = (request.args.get("user_id") or "").strip()
+            if raw.isdigit():
+                return int(raw)
+        return None
+    return int(g.user["id"])
+
+
+def _personal_scope_user_id() -> int:
+    """Owner id for personal lists (followed competitors, winning products,
+    saved folders, sales stores). Every user — including each admin — sees
+    only their own list so two admins never leak tracked competitors to each
+    other. Only the primary admin may inspect another user via ``?user_id=``."""
+    if _is_primary_admin():
         raw = (request.args.get("user_id") or "").strip()
-        return int(raw) if raw.isdigit() else None
+        if raw.isdigit():
+            return int(raw)
     return int(g.user["id"])
 
 

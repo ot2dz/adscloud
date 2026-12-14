@@ -15,7 +15,7 @@ from flask import Blueprint, g, jsonify, request
 import ip_rotator
 import sales_tracker
 from db import algeria_today, db
-from web.common import _audit, admin_required, login_required
+from web.common import _audit, admin_required, login_required, _personal_scope_user_id, _is_primary_admin
 
 logger = logging.getLogger("sales_web")
 bp = Blueprint("sales", __name__)
@@ -85,23 +85,24 @@ def _mark_running(store_id: int, on: bool) -> None:
 
 
 def _owned_store(store_id: int):
-    """The store if the caller may see it (owner or admin)."""
+    """The store if the caller owns it (each admin sees only their own tracked
+    sales stores; legacy unowned rows stay visible to the primary admin)."""
     store = db.get_lf_store(int(store_id))
     if not store:
         return None
-    if _is_admin():
-        return store
     owner = store.get("created_by")
-    if owner is not None and int(owner) == _user_id():
+    if owner is None:
+        return store if _is_primary_admin() else None
+    if int(owner) == _personal_scope_user_id():
         return store
     return None
 
 
 def _limits() -> dict:
+    uid = _personal_scope_user_id()
     if _is_admin():
         return {"max_stores": None, "max_active": None,
-                "stores_used": db.count_lf_stores(None), "active_used": 0, "admin": True}
-    uid = _user_id()
+                "stores_used": db.count_lf_stores(uid), "active_used": 0, "admin": True}
     return {"max_stores": MAX_STORES_FREE, "max_active": MAX_ACTIVE_FREE,
             "stores_used": db.count_lf_stores(uid),
             "active_used": db.count_enabled_lf_stores(uid), "admin": False}
@@ -137,7 +138,7 @@ def _admin_store(s: dict) -> dict:
 
 
 def _public_overview(days: int) -> list[dict]:
-    owner = None if _is_admin() else _user_id()
+    owner = _personal_scope_user_id()
     stores = db.lf_sales_overview(days=days, owner_id=owner)
     for s in stores:
         s["running"] = _is_running(int(s["id"])) or s.get("last_probe_status") == "running"

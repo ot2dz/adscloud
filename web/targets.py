@@ -23,7 +23,7 @@ from background import _queue_month_scrape, _queue_status_check
 from web.common import (
     SESSION_DAYS, _start_session, _int_arg, _client_ip, _audit,
     _login_blocked, _check_credentials, _registration_open,
-    login_required, admin_required, _scope_user_id, _scan_allowed, _target_allowed,
+    login_required, admin_required, _scope_user_id, _personal_scope_user_id, _scan_allowed, _target_allowed,
     LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, LOGIN_WINDOW_MIN,
     REGISTER_MAX_PER_IP_HOUR, MIN_PASSWORD_LEN,
 )
@@ -37,12 +37,13 @@ bp = Blueprint("targets", __name__)
 
 
 def _competitor_access(target_id: int):
-    """(target, scope_user_id) when the current user may act on it, else (None, _)."""
+    """(target, owner_user_id) when the current user follows it, else (None, _).
+    Each admin manages only their own followed competitors."""
     t = db.get_target(target_id)
-    uid = _scope_user_id()
+    uid = _personal_scope_user_id()
     if not t:
         return None, uid
-    if uid is not None and not db.user_has_target(uid, target_id):
+    if not db.user_has_target(uid, target_id):
         return None, uid
     return t, uid
 
@@ -66,7 +67,7 @@ def _queue_target_scan(t: dict, source: str) -> Optional[int]:
 @login_required
 def api_targets():
     s = db.get_settings()
-    return jsonify({"targets": db.list_competitors(user_id=_scope_user_id()),
+    return jsonify({"targets": db.list_competitors(user_id=_personal_scope_user_id()),
                     "schedule_enabled": s.get("schedule_enabled", "true") == "true"})
 
 
@@ -91,7 +92,11 @@ def api_competitor_store_profile():
     days = _int_arg("days", 30)
     if not domain:
         return jsonify({"error": "domain required"}), 400
-    prof = db.get_competitor_store_profile(domain=domain, days=days, user_id=_scope_user_id())
+    prof = db.get_competitor_store_profile(
+        domain=domain, days=days,
+        user_id=_scope_user_id(),
+        watch_user_id=_personal_scope_user_id(),
+    )
     if not prof:
         return jsonify({"error": "store not found"}), 404
     return jsonify(prof)
@@ -153,10 +158,7 @@ def api_delete_target(target_id):
     t, uid = _competitor_access(target_id)
     if not t:
         return jsonify({"ok": False, "error": "غير موجود"}), 404
-    if uid is None:
-        db.delete_target_everywhere(target_id)   # admin overview: remove for everyone
-    else:
-        db.remove_user_target(uid, target_id)
+    db.remove_user_target(uid, target_id)
     return jsonify({"ok": True})
 
 
@@ -200,9 +202,9 @@ def api_target_activity(target_id):
 @bp.route("/api/targets/scan-all", methods=["POST"])
 @login_required
 def api_scan_all_targets():
-    """Scan every enabled competitor of the current user (all of them for an admin)."""
+    """Scan every enabled competitor of the current user."""
     count = 0
-    for t in db.list_competitors(user_id=_scope_user_id()):
+    for t in db.list_competitors(user_id=_personal_scope_user_id()):
         if not t.get("enabled") or db.has_open_job(t["id"]):
             continue
         if not _scan_allowed(g.user):

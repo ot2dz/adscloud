@@ -100,6 +100,12 @@ function adminUserParam(prefix) {
 
 async function loadAdminUserFilter() {
   const sel = document.getElementById('admin-user-filter');
+  if (!sel) return;
+  if (!(typeof currentUser === 'object' && currentUser && currentUser.is_primary_admin)) {
+    sel.classList.add('hidden');
+    sel.value = '';
+    return;
+  }
   try {
     const res = await fetch('/api/admin/users');
     const data = await res.json();
