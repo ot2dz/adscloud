@@ -644,11 +644,11 @@ async function loadDashboard() {
     const errEl = document.getElementById('home-adm-err');
     if (errEl) {
       if (adm.last_error && adm.last_error.error) {
-        errEl.className = 'text-xs text-rose-600 font-semibold truncate max-w-md';
+        errEl.className = 'text-xs text-rose-600 font-semibold break-words min-w-0 max-w-full leading-snug';
         errEl.textContent = 'آخر خطأ: ' + adm.last_error.error;
         errEl.title = adm.last_error.error;
       } else {
-        errEl.className = 'text-xs text-muted truncate max-w-md';
+        errEl.className = 'text-xs text-muted break-words min-w-0 max-w-full leading-snug';
         errEl.textContent = 'لا توجد أخطاء أخيرة ✓';
       }
     }

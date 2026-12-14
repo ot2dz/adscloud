@@ -1,6 +1,10 @@
   <!-- Product / Ad details modal (Phase 4: phone preview + 4 tabs) -->
-  <div id="ad-modal" class="hidden fixed inset-0 z-[60] bg-[#1e1610]/55 backdrop-blur-sm p-2 sm:p-5 flex items-center justify-center" onclick="if (event.target === this) closeAdModal()">
+  <div id="ad-modal" class="hidden fixed inset-0 z-[60] bg-[#1e1610]/55 backdrop-blur-sm p-0 sm:p-5 flex items-center justify-center" onclick="if (event.target === this) closeAdModal()">
     <div id="ad-modal-shell" class="pmodal">
+      <div class="pmodal-mobile-bar">
+        <span class="text-sm font-bold text-ink truncate">📦 تفاصيل المنتج</span>
+        <button type="button" class="pmodal-close" onclick="closeAdModal()" title="إغلاق" aria-label="إغلاق">✕</button>
+      </div>
       <div id="ad-modal-body" class="pmodal-grid"></div>
     </div>
   </div>

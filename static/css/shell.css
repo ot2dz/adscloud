@@ -34,6 +34,8 @@ html, body {
   font-family: 'IBM Plex Sans Arabic', 'Readex Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
+  max-width: 100%;
 }
 body {
   background: var(--bg);
@@ -47,14 +49,14 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 
 /* ── layout ── */
-.app-shell { display: flex; min-height: 100vh; }
-.app-main { flex: 1; min-width: 0; margin-inline-start: 248px; display: flex; flex-direction: column; }
+.app-shell { display: flex; min-height: 100vh; width: 100%; max-width: 100%; overflow-x: clip; }
+.app-main { flex: 1; min-width: 0; max-width: 100%; margin-inline-start: 248px; display: flex; flex-direction: column; }
 .app-sidebar {
   width: 248px; height: 100vh; position: fixed; inset-block-start: 0; inset-inline-start: 0; z-index: 40;
   background: var(--panel); border-inline-end: 1px solid var(--line);
   display: flex; flex-direction: column; transition: transform .2s ease;
 }
-.app-content { width: 100%; max-width: 1440px; margin: 0 auto; padding: 22px 24px 48px; }
+.app-content { width: 100%; max-width: 1440px; margin: 0 auto; padding: 22px 24px 48px; min-width: 0; }
 .sidebar-backdrop { display: none; }
 
 /* brand */
@@ -222,13 +224,30 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
   .app-main { margin-inline-start: 0; }
   .sidebar-backdrop { display: block; position: fixed; inset: 0; background: rgba(29, 27, 25, .38); z-index: 35; }
   .sidebar-backdrop.hidden { display: none; }
-  .topbar-search { max-width: none; }
-  .app-content { padding: 14px 14px 36px; }
+  .app-topbar { padding: 8px 12px; gap: 8px; }
+  .topbar-search { max-width: none; min-width: 0; padding: 7px 10px; }
+  .app-content { padding: 14px 12px 36px; }
+}
+@media (max-width: 767px) {
+  #egress-ip-badge, #egress-check-badge { display: none !important; }
+  .topbar-stat-chip { display: none !important; }
+  .topbar-user { padding-inline-start: 6px; border-inline-start: 0; }
+  .topbar-spacer { margin-inline-start: 0; }
 }
 @media (max-width: 640px) {
-  .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .kpi-value { font-size: 22px; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kpi { padding: 12px; }
+  .kpi-value { font-size: 21px; }
   .topbar-search kbd { display: none; }
+  .home-admin-strip { padding: 10px 12px; gap: 8px; }
+  .home-hero { padding: 20px 12px 14px; border-radius: 16px; }
+  .home-hero h1 { font-size: 22px; }
+  .home-hero-sub { font-size: 13px; }
+  .home-big-search { padding: 5px 6px; gap: 6px; border-radius: 14px; margin: 14px auto 10px; }
+  .home-big-search input { font-size: 13.5px; padding: 6px 4px; }
+  .home-big-search button { padding: 8px 14px; font-size: 13px; }
+  .seg { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
 }
 
 /* Phase 4: Product Detail Modal (phone preview + 4 tabs) */
@@ -237,17 +256,29 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
   border: 1px solid var(--line);
   border-radius: 20px;
   width: min(1140px, 100%);
+  max-width: 100%;
   height: min(800px, 94vh);
   overflow: hidden;
   box-shadow: 0 30px 80px rgba(0, 0, 0, .28);
   display: flex;
   flex-direction: column;
 }
+.pmodal-mobile-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
 .pmodal-grid {
   display: grid;
-  grid-template-columns: 380px 1fr;
+  grid-template-columns: 380px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 .pmodal-phone-side {
@@ -260,9 +291,13 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
   padding: 18px;
   gap: 12px;
   overflow-y: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .pmodal-phone {
   width: min(326px, 100%);
+  max-width: 100%;
+  min-width: 0;
   background: #fff;
   border-radius: 18px;
   border: 1px solid var(--line);
@@ -284,7 +319,9 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
 .ph-cta {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
   padding: 10px 12px; background: #f7f5f2; border-top: 1px solid var(--line); font-size: 12.5px;
+  min-width: 0;
 }
+.ph-cta > div { min-width: 0; overflow: hidden; }
 .ph-cta-btn {
   background: #e9e4de; color: var(--ink); border-radius: 7px; padding: 5px 10px;
   font-size: 11.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
@@ -337,6 +374,7 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
 /* Verdict hero (4 tones) */
 .pmodal-verdict {
   border-radius: 16px; padding: 15px 17px; display: flex; gap: 13px; align-items: flex-start; border: 1px solid;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
 }
 .pmodal-verdict.tone-g { background: linear-gradient(135deg, #e6f6ec, #f4fbf6); border-color: #c9ead5; }
 .pmodal-verdict.tone-g h3 { color: #146b3a; }
@@ -362,17 +400,19 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
 
 .pmodal-box {
   background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-top: 12px;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
 }
 .pmodal-box h4 {
   margin: 0 0 10px; font-size: 13.5px; font-weight: 700; color: var(--ink);
-  display: flex; gap: 8px; align-items: center;
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
 }
-.pmodal-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pmodal-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pmodal-check {
   display: flex; gap: 7px; align-items: flex-start; font-size: 12.5px;
   background: var(--soft); border-radius: 10px; padding: 8px 10px; color: var(--ink);
+  min-width: 0; overflow-wrap: anywhere;
 }
-.pmodal-calc { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pmodal-calc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .pmodal-calc > div { background: var(--soft); border-radius: 10px; padding: 9px 10px; }
 .pmodal-calc small { color: var(--muted); font-size: 11px; display: block; margin-bottom: 3px; }
 .pmodal-calc b { font-size: 15.5px; color: var(--ink); }
@@ -422,12 +462,49 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
 }
 
 @media (max-width: 900px) {
-  .pmodal { height: 94vh; }
-  .pmodal-grid { grid-template-columns: 1fr; overflow-y: auto; }
-  .pmodal-phone-side { border-inline-end: 0; border-bottom: 1px solid var(--line); overflow-y: visible; }
-  .pmodal-info { overflow-y: visible; }
-  .pmodal-tab-body { overflow-y: visible; }
-  .pmodal-checks, .pmodal-calc, .pmodal-kgrid { grid-template-columns: 1fr 1fr; }
+  .pmodal {
+    width: 100%;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+  .pmodal-mobile-bar { display: flex; }
+  .pmodal-grid {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pmodal-phone-side {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-y: visible;
+    justify-content: flex-start;
+    padding: 12px;
+  }
+  .pmodal-phone { width: 100%; max-width: 100%; }
+  .ph-media { min-height: 180px; max-height: 250px; }
+  .ph-media video, .ph-media img { max-height: 250px; }
+  .ph-tools { width: 100%; max-width: 100%; }
+  .pmodal-info { overflow-y: visible; min-width: 0; max-width: 100%; }
+  .pmodal-head { padding: 12px 14px 0; }
+  .pmodal-head h2 { font-size: 16px; }
+  .pmodal-head .pmodal-close { display: none; }
+  .pmodal-admin-bar { padding: 8px 14px 0; }
+  .pmodal-tabs { padding: 8px 12px 0; max-width: 100%; scrollbar-width: none; }
+  .pmodal-tabs::-webkit-scrollbar { display: none; }
+  .pmodal-tabs button { padding: 8px 10px; font-size: 13px; }
+  .pmodal-tab-body { overflow-y: visible; padding: 12px 14px 28px; }
+  .pmodal-verdict { padding: 12px 13px; gap: 10px; }
+  .pmodal-verdict .big { font-size: 24px; }
+  .pmodal-verdict h3 { font-size: 15px; }
+  .pmodal-checks, .pmodal-calc, .pmodal-kgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .pmodal-checks, .pmodal-kgrid { grid-template-columns: minmax(0, 1fr); }
+  .pmodal-calc { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Phase 5: New Home Screen */
@@ -564,7 +641,7 @@ h1, h2, h3, h4 { line-height: 1.4; letter-spacing: -0.01em; }
   .comp-profile-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 680px) {
-  .comp-row { grid-template-columns: 1.5fr .9fr .8fr; }
+  .comp-row { grid-template-columns: minmax(0, 1.5fr) auto auto; gap: 8px; padding: 10px 12px; }
   .comp-row .comp-col-trend, .comp-row .comp-col-ads { display: none; }
 }
 

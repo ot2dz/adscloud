@@ -21,19 +21,19 @@
         الفحص: <b class="num" id="egress-check-ip">--</b>
       </span>
 
-      <span class="topbar-chip" title="الإعلانات المحفوظة">
+      <span class="topbar-chip topbar-stat-chip" title="الإعلانات المحفوظة">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-3.5 h-3.5 text-slate-400"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
         <b class="num text-brand-ink" id="stat-total">0</b>
         <span class="hidden sm:inline">إعلان</span>
       </span>
-      <span class="topbar-chip" title="المتاجر المكتشفة">
+      <span class="topbar-chip topbar-stat-chip" title="المتاجر المكتشفة">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-3.5 h-3.5 text-slate-400"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/></svg>
         <b class="num text-emerald-700" id="stat-stores">0</b>
         <span class="hidden sm:inline">متجر</span>
       </span>
 
       <select id="admin-user-filter" data-admin-only onchange="onAdminUserFilterChange()" title="عرض بيانات مستخدم محدد"
-              class="hidden text-[11px] bg-white text-slate-700 font-bold rounded-lg px-2.5 py-1.5 border border-slate-200 max-w-[170px]">
+              class="hidden text-[11px] bg-white text-slate-700 font-bold rounded-lg px-2 py-1.5 border border-slate-200 max-w-[140px] sm:max-w-[170px]">
         <option value="">👥 كل المستخدمين</option>
       </select>
 

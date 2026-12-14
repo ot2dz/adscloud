@@ -3,15 +3,15 @@
 
     <!-- Admin-only scrape & health strip -->
     <div id="home-admin-strip" data-admin-only class="hidden home-admin-strip">
-      <div class="flex items-center gap-2.5 flex-wrap">
-        <span id="home-adm-status" class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-muted">
+      <div class="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+        <span id="home-adm-status" class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-muted shrink-0">
           <span class="w-2 h-2 rounded-full bg-slate-400"></span> السحب متوقف
         </span>
-        <span class="text-xs text-muted">الطابور: <b id="home-adm-queued" class="num text-ink">0</b></span>
-        <span class="text-xs text-muted">جديد اليوم: <b id="home-adm-today" class="num text-brand-ink">0</b> إعلان</span>
-        <span id="home-adm-err" class="text-xs text-muted truncate max-w-md">لا توجد أخطاء أخيرة</span>
+        <span class="text-xs text-muted shrink-0">الطابور: <b id="home-adm-queued" class="num text-ink">0</b></span>
+        <span class="text-xs text-muted shrink-0">جديد اليوم: <b id="home-adm-today" class="num text-brand-ink">0</b> إعلان</span>
+        <span id="home-adm-err" class="text-xs text-muted break-words min-w-0 max-w-full leading-snug">لا توجد أخطاء أخيرة</span>
       </div>
-      <button type="button" onclick="showTab('jobs')" class="shrink-0 px-3.5 py-1.5 rounded-xl bg-brand hover:bg-brand-ink text-white text-xs font-bold transition">
+      <button type="button" onclick="showTab('jobs')" class="shrink-0 w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-brand hover:bg-brand-ink text-white text-xs font-bold transition">
         📥 مركز السحب
       </button>
     </div>
