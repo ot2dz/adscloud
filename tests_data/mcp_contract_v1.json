@@ -1,0 +1,231 @@
+{
+  "find_winning_ads": {
+    "properties": {
+      "keyword": {
+        "default": "",
+        "title": "Keyword",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "min_days": {
+        "default": 5,
+        "title": "Min Days",
+        "type": "integer"
+      },
+      "store": {
+        "default": "",
+        "title": "Store",
+        "type": "string"
+      }
+    },
+    "title": "find_winning_adsArguments",
+    "type": "object"
+  },
+  "get_ad": {
+    "properties": {
+      "ad_id": {
+        "title": "Ad Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "ad_id"
+    ],
+    "title": "get_adArguments",
+    "type": "object"
+  },
+  "keyword_performance": {
+    "properties": {
+      "limit": {
+        "default": 50,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "title": "keyword_performanceArguments",
+    "type": "object"
+  },
+  "list_competitors": {
+    "properties": {
+      "date_from": {
+        "default": "",
+        "title": "Date From",
+        "type": "string"
+      },
+      "date_to": {
+        "default": "",
+        "title": "Date To",
+        "type": "string"
+      },
+      "keyword": {
+        "default": "",
+        "title": "Keyword",
+        "type": "string"
+      },
+      "limit": {
+        "default": 15,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "page_id": {
+        "default": "",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "store": {
+        "default": "",
+        "title": "Store",
+        "type": "string"
+      }
+    },
+    "title": "list_competitorsArguments",
+    "type": "object"
+  },
+  "list_niches": {
+    "properties": {},
+    "title": "list_nichesArguments",
+    "type": "object"
+  },
+  "page_insights": {
+    "properties": {
+      "page_id": {
+        "title": "Page Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "page_id"
+    ],
+    "title": "page_insightsArguments",
+    "type": "object"
+  },
+  "product_group": {
+    "properties": {
+      "group_key": {
+        "title": "Group Key",
+        "type": "string"
+      },
+      "limit": {
+        "default": 50,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "group_key"
+    ],
+    "title": "product_groupArguments",
+    "type": "object"
+  },
+  "search_ads": {
+    "properties": {
+      "active_only": {
+        "default": false,
+        "title": "Active Only",
+        "type": "boolean"
+      },
+      "date_from": {
+        "default": "",
+        "title": "Date From",
+        "type": "string"
+      },
+      "date_to": {
+        "default": "",
+        "title": "Date To",
+        "type": "string"
+      },
+      "grouped": {
+        "default": false,
+        "title": "Grouped",
+        "type": "boolean"
+      },
+      "keyword": {
+        "default": "",
+        "title": "Keyword",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "min_days": {
+        "default": 0,
+        "title": "Min Days",
+        "type": "integer"
+      },
+      "niche": {
+        "default": "",
+        "title": "Niche",
+        "type": "string"
+      },
+      "page_id": {
+        "default": "",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "sort": {
+        "default": "collected_at",
+        "title": "Sort",
+        "type": "string"
+      },
+      "state": {
+        "default": "",
+        "title": "State",
+        "type": "string"
+      },
+      "store": {
+        "default": "",
+        "title": "Store",
+        "type": "string"
+      },
+      "text": {
+        "default": "",
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "title": "search_adsArguments",
+    "type": "object"
+  },
+  "search_by_attributes": {
+    "properties": {
+      "attributes": {
+        "title": "Attributes",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "attributes"
+    ],
+    "title": "search_by_attributesArguments",
+    "type": "object"
+  },
+  "stats_overview": {
+    "properties": {},
+    "title": "stats_overviewArguments",
+    "type": "object"
+  },
+  "store_insights": {
+    "properties": {
+      "domain": {
+        "title": "Domain",
+        "type": "string"
+      }
+    },
+    "required": [
+      "domain"
+    ],
+    "title": "store_insightsArguments",
+    "type": "object"
+  }
+}
