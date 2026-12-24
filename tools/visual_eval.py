@@ -152,7 +152,7 @@ def run_evaluation(
                 seen_q_ad.add(item["ad_id"])
                 inbank_queries.append((item["ad_id"], pk, item["local_path"], "in_bank_cross_image"))
                 break
-        if len(inbank_queries) >= 70:
+        if len(inbank_queries) >= 80:
             break
 
     # Index all ads EXCEPT the 10 out-of-bank products
@@ -170,44 +170,59 @@ def run_evaluation(
         vecs_list.append(emb.embed(imgs_bank[i : i + 32]))
     vecs_bank = np.concatenate(vecs_list, axis=0)
 
-    # Populate SQLite meta_ads + visual_media + visual_media_ads + LocalStore
+    # Populate SQLite meta_ads + visual_media + visual_media_ads + LocalStore in one transaction
     ad_to_media: dict[str, int] = {}
     upsert_items: list[tuple[int, np.ndarray]] = []
-    for idx, (a, im) in enumerate(zip(bank_ads, imgs_bank), start=1):
-        db.save_ad({
-            "ad_id": a["ad_id"],
-            "page_name": a["page_name"] or "Shop",
-            "page_id": a["page_id"] or f"p_{idx}",
-            "start_date": a["start_date"] or "2026-12-01",
-            "is_active": bool(a["is_active"]),
-            "link_url": f"https://{a['store_domain'] or 'shop.dz'}/p/{a['ad_id']}",
-            "store_domain": a["store_domain"] or "",
-            "body": a["body"] or "منتج جزائري",
-            "cta_text": "SHOP_NOW",
-            "collation_count": 1,
-            "preview_image_url": a["preview_image_url"],
-        }, query="eval", country="DZ", market="dz")
-        db._execute(
-            "UPDATE meta_ads SET product_key = ?, days_active = ?, is_active = ?, last_seen_active = ? WHERE ad_id = ?",
-            (a["product_key"], int(a["days_active"] or 1), 1 if a["is_active"] else 0, a["last_seen_active"] or "2026-12-24", a["ad_id"]),
-        )
-        if a.get("price"):
-            try:
-                db._execute(
-                    "INSERT OR REPLACE INTO product_prices (product_key, price, source, status) VALUES (?, ?, 'page', 'ok')",
-                    (a["product_key"], int(a["price"])),
-                )
-            except Exception:
-                pass
-        ph = phash64(im)
-        db._execute(
-            "INSERT INTO visual_media (id, media_key, phash, kind, status, thumb_path, width, height) "
-            "VALUES (?, ?, ?, 'image', 'ok', ?, ?, ?)",
-            (idx, f"eval:{a['ad_id']}", ph, f"{idx // 1000}/{idx}.jpg", im.width, im.height),
-        )
-        db._execute("INSERT INTO visual_media_ads (media_id, ad_id) VALUES (?, ?)", (idx, a["ad_id"]))
-        ad_to_media[a["ad_id"]] = idx
-        upsert_items.append((idx, vecs_bank[idx - 1]))
+    conn = db._connect()
+    try:
+        cur = conn.cursor()
+        for idx, (a, im) in enumerate(zip(bank_ads, imgs_bank), start=1):
+            cur.execute(
+                "INSERT OR REPLACE INTO meta_ads "
+                "(ad_id, page_name, page_id, start_date, is_active, link_url, store_domain, "
+                " body, cta_text, collation_count, query, country, collected_at, first_seen, "
+                " preview_image_url, market, product_key, days_active, last_seen_active) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'SHOP_NOW', 1, 'eval', 'DZ', '2026-12-24', "
+                "        '2026-12-01', ?, 'dz', ?, ?, ?)",
+                (
+                    a["ad_id"],
+                    a["page_name"] or "Shop",
+                    a["page_id"] or f"p_{idx}",
+                    a["start_date"] or "2026-12-01",
+                    1 if a["is_active"] else 0,
+                    f"https://{a['store_domain'] or 'shop.dz'}/p/{a['ad_id']}",
+                    a["store_domain"] or "",
+                    a["body"] or "منتج جزائري",
+                    a["preview_image_url"],
+                    a["product_key"],
+                    int(a["days_active"] or 1),
+                    a["last_seen_active"] or "2026-12-24",
+                ),
+            )
+            if a.get("price"):
+                try:
+                    cur.execute(
+                        "INSERT OR REPLACE INTO product_prices (product_key, price, source, status) "
+                        "VALUES (?, ?, 'page', 'ok')",
+                        (a["product_key"], int(a["price"])),
+                    )
+                except Exception:
+                    pass
+            ph = phash64(im)
+            cur.execute(
+                "INSERT INTO visual_media (id, media_key, phash, kind, status, thumb_path, width, height) "
+                "VALUES (?, ?, ?, 'image', 'ok', ?, ?, ?)",
+                (idx, f"eval:{a['ad_id']}", ph, f"{idx // 1000}/{idx}.jpg", im.width, im.height),
+            )
+            cur.execute(
+                "INSERT INTO visual_media_ads (media_id, ad_id) VALUES (?, ?)",
+                (idx, a["ad_id"]),
+            )
+            ad_to_media[a["ad_id"]] = idx
+            upsert_items.append((idx, vecs_bank[idx - 1]))
+        conn.commit()
+    finally:
+        conn.close()
     store.upsert(mv, upsert_items)
 
     # Also build near-duplicate distribution on 40 bank images for T_EXACT
@@ -271,14 +286,16 @@ def run_evaluation(
         _run_one(oob["ad_id"], "", oob["local_path"], "out_of_bank", exclude_ad="")
 
     # Calibrate thresholds!
-    # Also include audited negative pair scores so T_SAME controls cross-product confusion accurately
+    # Also include audited negative pair scores (batched) so T_SAME controls cross-product confusion accurately
     audited_neg_sims = list(neg_top_sims)
     if audit_labels:
-        for p in dataset.get("neg_pairs") or []:
-            if audit_labels.get(p["pair_id"]) == "different":
-                va = emb.embed([Image.open(p["path_a"]).convert("RGB")])[0]
-                vb = emb.embed([Image.open(p["path_b"]).convert("RGB")])[0]
-                audited_neg_sims.append(float(np.dot(va, vb)))
+        neg_list = [p for p in (dataset.get("neg_pairs") or []) if audit_labels.get(p["pair_id"]) == "different"]
+        if neg_list:
+            imgs_a = [Image.open(p["path_a"]).convert("RGB") for p in neg_list]
+            imgs_b = [Image.open(p["path_b"]).convert("RGB") for p in neg_list]
+            va = np.concatenate([emb.embed(imgs_a[i:i+32]) for i in range(0, len(imgs_a), 32)], axis=0)
+            vb = np.concatenate([emb.embed(imgs_b[i:i+32]) for i in range(0, len(imgs_b), 32)], axis=0)
+            audited_neg_sims.extend(float(x) for x in np.sum(va * vb, axis=1))
 
     # Use top-10 positive match sims per positive query for T_SIMILAR (Recall@10 >= 0.90)
     pos_query_best = [

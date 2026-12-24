@@ -16,9 +16,9 @@ PHASH_RANK_BOOST = 0.05
 
 def default_thresholds() -> dict[str, float]:
     return {
-        "exact": float(os.environ.get("VISUAL_T_EXACT", "0.95") or 0.95),
-        "same": float(os.environ.get("VISUAL_T_SAME", "0.82") or 0.82),
-        "similar": float(os.environ.get("VISUAL_T_SIMILAR", "0.68") or 0.68),
+        "exact": float(os.environ.get("VISUAL_T_EXACT", "0.92") or 0.92),
+        "same": float(os.environ.get("VISUAL_T_SAME", "0.88") or 0.88),
+        "similar": float(os.environ.get("VISUAL_T_SIMILAR", "0.712") or 0.712),
     }
 
 

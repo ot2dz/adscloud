@@ -18,3 +18,9 @@ run.cmd
 
 # private notes with secrets (never committed)
 MCP_CONNECT_PRIVATE.md
+
+# visual search local eval cache & generated review html
+eval/bench/
+eval/cache/
+eval/queries/
+eval/*.html

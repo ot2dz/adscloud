@@ -13,11 +13,13 @@ An MCP server that exposes the scraped Meta Ad Library bank to AI agents
 |---|---|
 | `stats_overview` | totals + top keywords |
 | `search_ads` | filtered ads (text / keyword / store / page / dates / active / min_days / sort / grouped / state). Grouped rows carry the product state (comeback, scaling, winner…) |
-| `search_by_attributes` | text search for a product described by attributes (image workflow) |
+| `search_by_attributes` | text search for a product described by attributes (text fallback) |
+| `search_by_image` | visual product search by `image_url`, `image_base64`, or `ad_id` with calibrated `match_level` (`exact`/`same_product`/`similar`), filters, commercial summary, and signed thumbnail URLs |
 | `get_ad` | full details of one ad (body, video, advertiser, keywords, page/store totals) |
 | `list_competitors` | stores ranked by ads / winning / active / pages |
 | `store_insights` | totals + top ads for a store domain |
 | `page_insights` | totals + store domains + top ads for a page id |
+| `list_niches` | niche taxonomy with classified ad counts |
 | `keyword_performance` | per-keyword: total, store, winning, fresh, last run |
 | `find_winning_ads` | active ads running for >= N days |
 | `product_group` | all ads of one product group |
@@ -110,17 +112,26 @@ a plain bearer header is not offered in the UI. For ChatGPT use one of:
 - expose the endpoint behind Cloudflare Access / an OAuth proxy, or
 - wait for the OAuth phase of this server (planned).
 
-## 3) Image → competitors (how to prompt the agent)
+## 3) Image → competitors (`search_by_image`)
 
-The server cannot receive images. The agent uses **its own vision**, then calls
-a text tool:
+Prefer **`search_by_image`** whenever you have a product photo (`image_url`,
+`image_base64`, or an existing `ad_id`):
 
-> Look at the attached product photo. Describe the product in short Arabic and
-> French keywords (type, material, use, distinctive features). Then call
-> `search_by_attributes` with those keywords, and `list_competitors` with the
-> best keyword to rank the competing stores.
+- Pass **exactly one** of `image_url`, `image_base64`, or `ad_id`, plus optional
+  filters (`active_only`, `min_days`, `state`, `niche`, `date_from`, `date_to`,
+  `grouped`, `limit`).
+- Read `summary` first: `matched_ads`, `distinct_pages`, `distinct_stores`,
+  `active_now`, `oldest`, `by_level`, `candidate_pool`, and `index` coverage.
+- Treat `similarity` as raw cosine similarity (not a percentage confidence);
+  rely on the calibrated `match_level` (`exact`, `same_product`, `similar`).
+- See `docs/visual_search.md` for architecture, thresholds, and limitations.
 
-Example attributes: `مكنسة بخار محمولة منظف بالبخار nettoyeur vapeur`.
+For text-only attribute queries (when no photo is available), `search_by_attributes`
+remains unchanged:
+
+> Describe the product in short Arabic and French keywords (type, material, use,
+> distinctive features) and call `search_by_attributes` (e.g.
+> `مكنسة بخار محمولة منظف بالبخار nettoyeur vapeur`).
 
 ## Security
 

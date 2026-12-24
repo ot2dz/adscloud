@@ -34,7 +34,6 @@ from pathlib import Path
 
 import httpx
 import numpy as np
-import psutil
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -348,6 +347,7 @@ def run_benchmark(
     batch_size: int = 32,
 ) -> dict:
     """Benchmark all candidate models using ONLY audited negative pairs + positive + wholesale slices."""
+    import psutil
     import torch
 
     torch.set_num_threads(max(1, int(cpu_threads)))
@@ -401,6 +401,7 @@ def run_benchmark(
         # Batch-32 throughput timing on up to 128 images
         bench_n = min(128, len(imgs))
         t0 = time.perf_counter()
+        batch_ms_per_img = 0.0
         vecs_list = []
         peak_rss = rss_after_load
         for i in range(0, len(imgs), batch_size):
@@ -409,9 +410,10 @@ def run_benchmark(
             cur_rss = proc.memory_info().rss / (1024 * 1024)
             if cur_rss > peak_rss:
                 peak_rss = cur_rss
-            if i + batch_size == bench_n:
-                batch_ms_per_img = ((time.perf_counter() - t0) * 1000.0) / bench_n
-        if len(imgs) < batch_n:
+            done = i + len(chunk)
+            if batch_ms_per_img == 0.0 and done >= bench_n:
+                batch_ms_per_img = ((time.perf_counter() - t0) * 1000.0) / done
+        if batch_ms_per_img == 0.0:
             batch_ms_per_img = ((time.perf_counter() - t0) * 1000.0) / max(1, len(imgs))
         vecs = np.concatenate(vecs_list, axis=0)
 

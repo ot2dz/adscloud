@@ -14,7 +14,7 @@ from typing import Sequence
 import numpy as np
 from PIL import Image
 
-DEFAULT_MODEL = "facebook/dinov2-small"
+DEFAULT_MODEL = "google/siglip-base-patch16-224"
 
 
 def _l2_normalize(arr: np.ndarray) -> np.ndarray:
@@ -74,7 +74,7 @@ class TransformersVisionEmbedder(Embedder):
         local_files_only: bool = False,
     ) -> None:
         import torch
-        from transformers import AutoImageProcessor, AutoModel
+        from transformers import AutoImageProcessor, AutoModel, SiglipVisionModel
 
         self._torch = torch
         self.model_id = model_id
@@ -82,18 +82,22 @@ class TransformersVisionEmbedder(Embedder):
         self.processor = AutoImageProcessor.from_pretrained(
             model_id, local_files_only=local_files_only
         )
-        self.model = AutoModel.from_pretrained(
-            model_id, local_files_only=local_files_only
-        )
+        if self._is_siglip:
+            # Vision tower ONLY (~86M params): drops unused text encoder to save ~435 MB RAM
+            self.model = SiglipVisionModel.from_pretrained(
+                model_id, local_files_only=local_files_only
+            )
+            self.dim = int(getattr(self.model.config, "hidden_size", 768))
+        else:
+            self.model = AutoModel.from_pretrained(
+                model_id, local_files_only=local_files_only
+            )
+            self.dim = int(getattr(self.model.config, "hidden_size", 384))
         self.model.eval()
         cfg = self.model.config
-        if self._is_siglip and hasattr(cfg, "vision_config"):
-            self.dim = int(cfg.vision_config.hidden_size)
-        else:
-            self.dim = int(getattr(cfg, "hidden_size", 384))
         rev = getattr(cfg, "_commit_hash", None) or "main"
         short_rev = str(rev)[:8]
-        self.model_version = model_version or f"{model_id}@{short_rev}:rgb"
+        self.model_version = model_version or f"{model_id}@{short_rev}:rgb224"
 
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
         if not images:
@@ -101,12 +105,10 @@ class TransformersVisionEmbedder(Embedder):
         rgb_images = [im.convert("RGB") for im in images]
         inputs = self.processor(images=rgb_images, return_tensors="pt")
         with self._torch.inference_mode():
-            if self._is_siglip and hasattr(self.model, "get_image_features"):
-                feats = self.model.get_image_features(**inputs)
-                if not isinstance(feats, self._torch.Tensor):
-                    feats = getattr(feats, "pooler_output", feats[0])
+            out = self.model(**inputs)
+            if self._is_siglip:
+                feats = out.pooler_output
             else:
-                out = self.model(**inputs)
                 # DINOv2 CLS token
                 feats = out.last_hidden_state[:, 0, :]
         return _l2_normalize(feats.detach().cpu().numpy())
