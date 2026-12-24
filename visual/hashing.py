@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+from typing import TYPE_CHECKING
 
-import imagehash
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 _SIGN64 = 1 << 63
@@ -17,8 +18,10 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def phash64(img: Image.Image) -> int:
+def phash64(img: "Image.Image") -> int:
     """64-bit perceptual hash stored as signed int64 (fits SQL BIGINT)."""
+    import imagehash
+
     h = imagehash.phash(img, hash_size=8)
     val = int(str(h), 16) & _MASK64
     return val - _MOD64 if val >= _SIGN64 else val
