@@ -1,0 +1,39 @@
+FROM python:3.12-slim
+
+ARG VISUAL_MODEL=facebook/dinov2-small
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    EMBED_PORT=5004 \
+    VISUAL_MODEL=${VISUAL_MODEL} \
+    HF_HOME=/app/.hf_cache \
+    VISUAL_LOCAL_FILES_ONLY=1 \
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-embed.txt .
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install --no-cache-dir -r requirements-embed.txt
+
+# Pre-bake the open-source model weights into the image layer (never downloaded at first request)
+RUN python -c "from transformers import AutoImageProcessor, AutoModel; \
+    m='${VISUAL_MODEL}'; \
+    AutoImageProcessor.from_pretrained(m); \
+    AutoModel.from_pretrained(m)"
+
+COPY . .
+
+VOLUME ["/data"]
+EXPOSE 5004
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:5004/health || exit 1
+
+CMD ["python", "embed_service.py", "--port", "5004"]
