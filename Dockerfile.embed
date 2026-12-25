@@ -30,6 +30,12 @@ RUN python -c "from transformers import AutoImageProcessor, AutoModel, SiglipVis
 
 COPY . .
 
+ENV MALLOC_ARENA_MAX=2 \
+    VISUAL_INDEXER_THREADS=1 \
+    VISUAL_INDEXER_RSS_SOFT_MB=1000 \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1
+
 VOLUME ["/data"]
 EXPOSE 5004
 

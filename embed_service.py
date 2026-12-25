@@ -16,10 +16,12 @@ import contextlib
 import hmac
 import logging
 import os
+import signal
 import sys
 import threading
+import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -31,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402,F401
 from visual.embedder import Embedder, get_embedder  # noqa: E402
 from visual.hashing import phash64  # noqa: E402
-from visual.indexer import run_forever  # noqa: E402
+from visual.indexer import current_rss_mb, release_memory, run_forever  # noqa: E402
 from visual.media import ImageError, decode_image, fetch_image_bytes  # noqa: E402
 from visual.schema import VisualConfigError, ensure_schema, resolve_store_kind  # noqa: E402
 from visual.store import VectorStore, get_store  # noqa: E402
@@ -105,6 +107,8 @@ def create_app(
     sub_batch: int = 8,
     preempt_event: Optional[threading.Event] = None,
     embed_lock: Optional[threading.Lock] = None,
+    rss_soft_mb: float = 0.0,
+    on_rss_exceeded: Optional[Callable[[float], None]] = None,
 ) -> Starlette:
     """Build the Starlette ASGI app for adscloud-embedder."""
     preempt = preempt_event or threading.Event()
@@ -117,6 +121,25 @@ def create_app(
     indexer_threads = max(1, int(os.environ.get("VISUAL_INDEXER_THREADS") or (total_cores // 2 or 1)))
     indexer_thread: dict = {"thread": None}
 
+    def _graceful_recycle(rss_mb: float) -> None:
+        logger.warning(
+            "adscloud-embedder RSS %.1f MiB remained above %.1f MiB; waiting for active /embed requests before graceful restart",
+            rss_mb,
+            rss_soft_mb,
+        )
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            with query_state_lock:
+                if active_queries["count"] == 0:
+                    break
+            time.sleep(0.05)
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+        except Exception:
+            os._exit(0)
+
+    rss_exceeded_cb = on_rss_exceeded or (_graceful_recycle if rss_soft_mb > 0 else None)
+
     async def health(request: Request) -> Response:
         th = indexer_thread.get("thread")
         counts = _indexer_counts(db_obj)
@@ -126,6 +149,7 @@ def create_app(
                 "model_version": embedder.model_version,
                 "dim": embedder.dim,
                 "store": store_kind,
+                "rss_mb": round(current_rss_mb(), 1),
                 "indexer": {
                     "running": bool(th and th.is_alive()),
                     **counts,
@@ -157,32 +181,40 @@ def create_app(
             else:
                 raw = _decode_b64_image(b64, max_bytes=max_bytes)
             img = decode_image(raw, max_bytes=max_bytes)
-            ph = phash64(img)
+            del raw
         except ImageError as exc:
             return JSONResponse({"error": exc.code}, status_code=400)
 
-        # Signal indexer to pause between sub-batches and give query full CPU priority
-        with query_state_lock:
-            active_queries["count"] += 1
-            preempt.set()
         try:
-            with lock:
-                _set_torch_threads(query_threads)
-                vec = embedder.embed([img])[0]
-        finally:
+            ph = phash64(img)
+            width, height = int(img.width), int(img.height)
+            # Signal indexer to pause between sub-batches and give query full CPU priority
             with query_state_lock:
-                active_queries["count"] = max(0, active_queries["count"] - 1)
-                if active_queries["count"] == 0:
-                    _set_torch_threads(indexer_threads)
-                    preempt.clear()
+                active_queries["count"] += 1
+                preempt.set()
+            try:
+                with lock:
+                    _set_torch_threads(query_threads)
+                    vec = embedder.embed([img])[0]
+            finally:
+                with query_state_lock:
+                    active_queries["count"] = max(0, active_queries["count"] - 1)
+                    if active_queries["count"] == 0:
+                        _set_torch_threads(indexer_threads)
+                        preempt.clear()
+        finally:
+            try:
+                img.close()
+            except Exception:
+                pass
 
         return JSONResponse(
             {
                 "vector": [float(x) for x in vec.tolist()],
                 "phash": int(ph),
                 "model_version": embedder.model_version,
-                "width": int(img.width),
-                "height": int(img.height),
+                "width": width,
+                "height": height,
             }
         )
 
@@ -229,6 +261,9 @@ def create_app(
                     preempt_event=preempt,
                     embed_lock=lock,
                     sub_batch=sub_batch,
+                    cleanup_fn=release_memory,
+                    rss_soft_mb=rss_soft_mb,
+                    on_rss_exceeded=rss_exceeded_cb,
                 )
 
             t = threading.Thread(target=_worker, name="visual-indexer", daemon=True)
@@ -278,6 +313,7 @@ def main() -> None:
     poll_sec = int(os.environ.get("VISUAL_POLL_SEC", "300") or 300)
     batch = int(os.environ.get("VISUAL_BATCH", "32") or 32)
     sub_batch = min(8, max(1, int(os.environ.get("VISUAL_SUB_BATCH", "8") or 8)))
+    rss_soft_mb = float(os.environ.get("VISUAL_INDEXER_RSS_SOFT_MB", "1000") or 1000)
 
     app = create_app(
         db_obj=db,
@@ -291,6 +327,7 @@ def main() -> None:
         poll_sec=poll_sec,
         batch=batch,
         sub_batch=sub_batch,
+        rss_soft_mb=rss_soft_mb,
     )
 
     import uvicorn  # noqa: PLC0415

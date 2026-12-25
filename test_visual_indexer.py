@@ -9,8 +9,10 @@ from __future__ import annotations
 import io
 import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -21,8 +23,9 @@ os.environ["DB_CACHE_TTL"] = "0"
 os.environ["VISUAL_EMBEDDER"] = "fake"
 
 from db.core import Database  # noqa: E402
+from visual import indexer as vindexer  # noqa: E402
 from visual.embedder import FakeEmbedder  # noqa: E402
-from visual.indexer import coverage, discover, process_batch  # noqa: E402
+from visual.indexer import coverage, discover, process_batch, release_memory, run_forever  # noqa: E402
 from visual.media import ImageError  # noqa: E402
 from visual.schema import drop_schema, ensure_schema  # noqa: E402
 from visual.store import LocalStore  # noqa: E402
@@ -281,6 +284,129 @@ class VisualIndexerTest(unittest.TestCase):
         self.assertEqual(added, 1)
         links = self.db._query("SELECT ad_id FROM visual_media_ads")
         self.assertEqual([r["ad_id"] for r in links], ["dz1"])
+
+    def test_cleanup_called_between_sub_batches_and_release_memory_safe(self):
+        for i in range(5):
+            self._insert_ad(_ad(f"mem-{i}", f"https://cdn.example/mem_{i}.jpg"))
+        discover(self.db, limit=100)
+        imgs = {
+            f"https://cdn.example/mem_{i}.jpg": _img_bytes((40 + i * 30, 80, 140), seed=i)
+            for i in range(5)
+        }
+        cleanups = []
+
+        res = process_batch(
+            self.db,
+            self.store,
+            self.embedder,
+            batch=5,
+            sub_batch=2,
+            fetch_fn=lambda u, mb: imgs[u],
+            cleanup_fn=lambda: cleanups.append(1),
+        )
+        self.assertEqual(res["ok"], 5)
+        # 5 images with sub_batch=2 -> 3 sub-batches (2, 2, 1), cleanup after each
+        self.assertEqual(len(cleanups), 3)
+
+        # release_memory() calls gc.collect() and malloc_trim(0) when glibc is present
+        fake_libc = mock.MagicMock()
+        fake_libc.malloc_trim.return_value = 1
+        with mock.patch.object(vindexer, "_get_glibc", return_value=fake_libc), \
+             mock.patch.object(vindexer.gc, "collect") as mock_gc:
+            trimmed = release_memory()
+        self.assertTrue(trimmed)
+        mock_gc.assert_called_once()
+        fake_libc.malloc_trim.assert_called_once_with(0)
+
+        # Safe no-op trim on non-glibc platforms
+        with mock.patch.object(vindexer, "_get_glibc", return_value=None), \
+             mock.patch.object(vindexer.gc, "collect") as mock_gc2:
+            trimmed2 = release_memory()
+        self.assertFalse(trimmed2)
+        mock_gc2.assert_called_once()
+
+    def test_rss_soft_limit_pauses_and_recovers_without_recycle(self):
+        for i in range(2):
+            self._insert_ad(_ad(f"rss-ok-{i}", f"https://cdn.example/rss_ok_{i}.jpg"))
+        imgs = {
+            f"https://cdn.example/rss_ok_{i}.jpg": _img_bytes((50 + i * 70, 120, 60), seed=i)
+            for i in range(2)
+        }
+        stop_ev = threading.Event()
+        rss_readings = iter([1050.0, 910.0, 900.0])
+        recycled = []
+        cleanups = []
+
+        def fake_fetch(u, mb):
+            return imgs[u]
+
+        def read_rss():
+            val = next(rss_readings, 900.0)
+            if self.store.count(self.embedder.model_version) >= 2:
+                stop_ev.set()
+            return val
+
+        run_forever(
+            self.db,
+            self.store,
+            self.embedder,
+            stop_ev,
+            poll_sec=1,
+            batch=1,
+            sub_batch=1,
+            inter_batch_delay=0.0,
+            fetch_fn=fake_fetch,
+            cleanup_fn=lambda: cleanups.append(1),
+            rss_soft_mb=1000.0,
+            rss_reader=read_rss,
+            rss_pause_sec=0.0,
+            on_rss_exceeded=lambda val: recycled.append(val),
+        )
+        self.assertEqual(recycled, [])
+        self.assertEqual(self.store.count(self.embedder.model_version), 2)
+        self.assertGreaterEqual(len(cleanups), 3)
+
+    def test_rss_soft_limit_recycles_when_still_above_and_preserves_progress(self):
+        for i in range(3):
+            self._insert_ad(_ad(f"rss-hi-{i}", f"https://cdn.example/rss_hi_{i}.jpg"))
+        imgs = {
+            f"https://cdn.example/rss_hi_{i}.jpg": _img_bytes((20 + i * 60, 40, 190), seed=i)
+            for i in range(3)
+        }
+        stop_ev = threading.Event()
+        rss_readings = iter([1080.0, 1060.0])
+        recycled = []
+
+        run_forever(
+            self.db,
+            self.store,
+            self.embedder,
+            stop_ev,
+            poll_sec=1,
+            batch=1,
+            sub_batch=1,
+            inter_batch_delay=0.0,
+            fetch_fn=lambda u, mb: imgs[u],
+            cleanup_fn=lambda: None,
+            rss_soft_mb=1000.0,
+            rss_reader=lambda: next(rss_readings, 1060.0),
+            rss_pause_sec=0.0,
+            on_rss_exceeded=lambda val: recycled.append(val),
+        )
+        # Recycled right after batch 1 stayed above soft limit
+        self.assertEqual(recycled, [1060.0])
+        self.assertEqual(self.store.count(self.embedder.model_version), 1)
+
+        # Progress is preserved and resumable for the remaining 2 items
+        res = process_batch(
+            self.db,
+            self.store,
+            self.embedder,
+            batch=10,
+            fetch_fn=lambda u, mb: imgs[u],
+        )
+        self.assertEqual(res["ok"], 2)
+        self.assertEqual(self.store.count(self.embedder.model_version), 3)
 
 
 if __name__ == "__main__":

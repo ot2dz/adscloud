@@ -152,17 +152,24 @@ def decode_image(data: bytes, max_bytes: int = 8_000_000) -> Image.Image:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            im = Image.open(io.BytesIO(data))
-            im.load()
-            im = ImageOps.exif_transpose(im)
-            if im.mode in ("RGBA", "LA", "PA") or (
-                im.mode == "P" and "transparency" in im.info
-            ):
-                rgba = im.convert("RGBA")
-                bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                bg.paste(rgba, mask=rgba.split()[-1])
-                return bg
-            return im.convert("RGB")
+            with io.BytesIO(data) as bio, Image.open(bio) as opened:
+                opened.load()
+                transposed = ImageOps.exif_transpose(opened)
+                try:
+                    if transposed.mode in ("RGBA", "LA", "PA") or (
+                        transposed.mode == "P" and "transparency" in transposed.info
+                    ):
+                        rgba = transposed.convert("RGBA")
+                        try:
+                            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                            bg.paste(rgba, mask=rgba.split()[-1])
+                            return bg
+                        finally:
+                            rgba.close()
+                    return transposed.convert("RGB")
+                finally:
+                    if transposed is not opened:
+                        transposed.close()
     except ImageError:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
@@ -176,9 +183,14 @@ def decode_image(data: bytes, max_bytes: int = 8_000_000) -> Image.Image:
 def make_thumb(img: Image.Image, max_side: int = 384, quality: int = 80) -> bytes:
     """Create an RGB JPEG thumbnail with longest side <= max_side (default 384px q80)."""
     copy = img.copy()
-    if copy.mode != "RGB":
-        copy = copy.convert("RGB")
-    copy.thumbnail((int(max_side), int(max_side)), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    copy.save(buf, format="JPEG", quality=int(quality), optimize=True)
-    return buf.getvalue()
+    try:
+        if copy.mode != "RGB":
+            converted = copy.convert("RGB")
+            copy.close()
+            copy = converted
+        copy.thumbnail((int(max_side), int(max_side)), Image.Resampling.LANCZOS)
+        with io.BytesIO() as buf:
+            copy.save(buf, format="JPEG", quality=int(quality), optimize=True)
+            return buf.getvalue()
+    finally:
+        copy.close()

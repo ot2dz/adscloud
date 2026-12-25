@@ -49,8 +49,13 @@ class FakeEmbedder(Embedder):
             return np.zeros((0, self.dim), dtype=np.float32)
         rows = []
         for im in images:
-            rgb = im.convert("RGB").resize((16, 8), Image.Resampling.BILINEAR)
-            vec = np.asarray(rgb, dtype=np.float32).reshape(-1) / 255.0  # 384 floats
+            converted = im.convert("RGB")
+            resized = converted.resize((16, 8), Image.Resampling.BILINEAR)
+            try:
+                vec = np.asarray(resized, dtype=np.float32).reshape(-1) / 255.0  # 384 floats
+            finally:
+                resized.close()
+                converted.close()
             if vec.size < self.dim:
                 vec = np.pad(vec, (0, self.dim - vec.size))
             elif vec.size > self.dim:
@@ -102,16 +107,34 @@ class TransformersVisionEmbedder(Embedder):
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
         if not images:
             return np.zeros((0, self.dim), dtype=np.float32)
-        rgb_images = [im.convert("RGB") for im in images]
-        inputs = self.processor(images=rgb_images, return_tensors="pt")
-        with self._torch.inference_mode():
-            out = self.model(**inputs)
-            if self._is_siglip:
-                feats = out.pooler_output
+        rgb_images: list[Image.Image] = []
+        created: list[Image.Image] = []
+        for im in images:
+            if im.mode == "RGB":
+                rgb_images.append(im)
             else:
-                # DINOv2 CLS token
-                feats = out.last_hidden_state[:, 0, :]
-        return _l2_normalize(feats.detach().cpu().numpy())
+                conv = im.convert("RGB")
+                rgb_images.append(conv)
+                created.append(conv)
+        inputs = out = feats = None
+        try:
+            inputs = self.processor(images=rgb_images, return_tensors="pt")
+            with self._torch.inference_mode():
+                out = self.model(**inputs)
+                if self._is_siglip:
+                    feats = out.pooler_output
+                else:
+                    # DINOv2 CLS token
+                    feats = out.last_hidden_state[:, 0, :]
+                arr = feats.detach().cpu().numpy().copy()
+            return _l2_normalize(arr)
+        finally:
+            del out, feats, inputs, rgb_images
+            for conv in created:
+                try:
+                    conv.close()
+                except Exception:
+                    pass
 
 
 class OpenClipEmbedder(Embedder):
@@ -137,10 +160,23 @@ class OpenClipEmbedder(Embedder):
     def embed(self, images: Sequence[Image.Image]) -> np.ndarray:
         if not images:
             return np.zeros((0, self.dim), dtype=np.float32)
-        batch = self._torch.stack([self.preprocess(im.convert("RGB")) for im in images])
-        with self._torch.inference_mode():
-            feats = self.model.encode_image(batch)
-        return _l2_normalize(feats.detach().cpu().numpy())
+        tensors = []
+        batch = feats = None
+        try:
+            for im in images:
+                conv = im.convert("RGB") if im.mode != "RGB" else None
+                try:
+                    tensors.append(self.preprocess(conv or im))
+                finally:
+                    if conv is not None:
+                        conv.close()
+            batch = self._torch.stack(tensors)
+            with self._torch.inference_mode():
+                feats = self.model.encode_image(batch)
+                arr = feats.detach().cpu().numpy().copy()
+            return _l2_normalize(arr)
+        finally:
+            del batch, feats, tensors
 
 
 def get_embedder(model_spec: str | None = None) -> Embedder:
