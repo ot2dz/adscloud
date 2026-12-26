@@ -227,13 +227,26 @@ def create_app(
         mid = int(raw_id)
         if mid <= 0 or not thumb_dir:
             return JSONResponse({"error": "not_found"}, status_code=404)
+        p = db_obj._ph()
+        row = db_obj._query_one(
+            f"SELECT thumb_path FROM visual_media WHERE id = {p}",
+            (mid,),
+        )
+        rel = str((row or {}).get("thumb_path") or "").strip()
+        if not rel:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        if "\x00" in rel or "\\" in rel:
+            return JSONResponse({"error": "invalid_thumb_path"}, status_code=400)
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or rel.startswith("/"):
+            return JSONResponse({"error": "invalid_thumb_path"}, status_code=400)
         base = Path(thumb_dir).resolve()
-        candidate = (base / str(mid // 1000) / f"{mid}.jpg").resolve()
+        candidate = (base / rel_path).resolve()
         try:
             candidate.relative_to(base)
         except ValueError:
-            return JSONResponse({"error": "invalid_media_id"}, status_code=400)
-        if not candidate.is_file():
+            return JSONResponse({"error": "invalid_thumb_path"}, status_code=400)
+        if candidate == base or not candidate.is_file():
             return JSONResponse({"error": "not_found"}, status_code=404)
         return Response(
             content=candidate.read_bytes(),

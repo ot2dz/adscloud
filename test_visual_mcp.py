@@ -334,6 +334,166 @@ class EmbedServiceAndThumbRouteTest(unittest.TestCase):
             r_trav = c.get("/visual/thumb/..%2Fetc%2Fpasswd?exp=9999999999&sig=abc")
             self.assertIn(r_trav.status_code, (400, 401, 403, 404))
 
+    def test_internal_thumb_serves_duplicate_media_via_db_thumb_path(self):
+        drop_schema(db)
+        ensure_schema(db, store_kind="local")
+        thumb_dir = tempfile.mkdtemp(prefix="adscloud-dup-thumb-")
+        os.makedirs(os.path.join(thumb_dir, "0"), exist_ok=True)
+        jpg = _jpeg_bytes((210, 90, 30))
+
+        db._execute(
+            "INSERT INTO visual_media (media_key, kind, status, thumb_path) "
+            "VALUES ('i:donor.jpg', 'image', 'ok', '')"
+        )
+        donor_id = int(db._query_one("SELECT id FROM visual_media WHERE media_key='i:donor.jpg'")["id"])
+        donor_rel = f"{donor_id // 1000}/{donor_id}.jpg"
+        os.makedirs(os.path.join(thumb_dir, str(donor_id // 1000)), exist_ok=True)
+        with open(os.path.join(thumb_dir, str(donor_id // 1000), f"{donor_id}.jpg"), "wb") as f:
+            f.write(jpg)
+        db._execute("UPDATE visual_media SET thumb_path = ? WHERE id = ?", (donor_rel, donor_id))
+
+        # Duplicate media shares donor's thumb_path; no {dup_id}.jpg file exists on disk
+        db._execute(
+            "INSERT INTO visual_media (media_key, kind, status, thumb_path) "
+            "VALUES ('i:dup.jpg', 'image', 'ok', ?)",
+            (donor_rel,),
+        )
+        dup_id = int(db._query_one("SELECT id FROM visual_media WHERE media_key='i:dup.jpg'")["id"])
+        self.assertNotEqual(dup_id, donor_id)
+
+        tok = "dup-thumb-secret-token-123456"
+        app = embed_service.create_app(
+            db_obj=db,
+            store=LocalStore(db),
+            embedder=FakeEmbedder(),
+            token=tok,
+            thumb_dir=thumb_dir,
+            index_enabled=False,
+        )
+        client = TestClient(app)
+
+        # Auth still enforced
+        self.assertEqual(client.get(f"/internal/thumb/{dup_id}").status_code, 401)
+        self.assertEqual(
+            client.get(f"/internal/thumb/{dup_id}", headers={"Authorization": "Bearer wrong"}).status_code,
+            401,
+        )
+
+        # Duplicate media_id resolves through DB thumb_path and serves donor JPEG
+        r_dup = client.get(f"/internal/thumb/{dup_id}", headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(r_dup.status_code, 200)
+        self.assertEqual(r_dup.headers["content-type"], "image/jpeg")
+        self.assertEqual(r_dup.content, jpg)
+
+        # Non-existent media_id returns 404
+        r_missing = client.get("/internal/thumb/999999", headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(r_missing.status_code, 404)
+
+    def test_internal_thumb_rejects_path_traversal_in_db_thumb_path(self):
+        drop_schema(db)
+        ensure_schema(db, store_kind="local")
+        parent_dir = tempfile.mkdtemp(prefix="adscloud-trav-parent-")
+        thumb_dir = os.path.join(parent_dir, "thumbs")
+        os.makedirs(os.path.join(thumb_dir, "0"), exist_ok=True)
+        secret_file = os.path.join(parent_dir, "secret.jpg")
+        with open(secret_file, "wb") as f:
+            f.write(b"TOP-SECRET-BYTES")
+
+        tok = "trav-thumb-secret-token-123456"
+        app = embed_service.create_app(
+            db_obj=db,
+            store=LocalStore(db),
+            embedder=FakeEmbedder(),
+            token=tok,
+            thumb_dir=thumb_dir,
+            index_enabled=False,
+        )
+        client = TestClient(app)
+
+        bad_paths = [
+            ("../secret.jpg", 400),
+            ("0/../../secret.jpg", 400),
+            (secret_file, 400),
+            ("/etc/passwd", 400),
+            ("..", 400),
+            (".", 404),
+        ]
+        for idx, (bad, expected_status) in enumerate(bad_paths):
+            db._execute(
+                "INSERT INTO visual_media (media_key, kind, status, thumb_path) "
+                "VALUES (?, 'image', 'ok', ?)",
+                (f"i:bad-{idx}.jpg", bad),
+            )
+            mid = int(db._query_one("SELECT id FROM visual_media WHERE media_key = ?", (f"i:bad-{idx}.jpg",))["id"])
+            resp = client.get(f"/internal/thumb/{mid}", headers={"Authorization": f"Bearer {tok}"})
+            self.assertEqual(resp.status_code, expected_status, f"bad thumb_path={bad!r} returned {resp.status_code}")
+            self.assertNotIn(b"TOP-SECRET-BYTES", resp.content)
+
+    def test_signed_mcp_thumb_proxy_duplicate_and_hmac(self):
+        drop_schema(db)
+        ensure_schema(db, store_kind="local")
+        thumb_dir = tempfile.mkdtemp(prefix="adscloud-proxy-thumb-")
+        os.makedirs(os.path.join(thumb_dir, "0"), exist_ok=True)
+        jpg = _jpeg_bytes((50, 160, 210))
+
+        db._execute(
+            "INSERT INTO visual_media (media_key, kind, status, thumb_path) "
+            "VALUES ('i:p-donor.jpg', 'image', 'ok', '')"
+        )
+        donor_id = int(db._query_one("SELECT id FROM visual_media WHERE media_key='i:p-donor.jpg'")["id"])
+        donor_rel = f"{donor_id // 1000}/{donor_id}.jpg"
+        with open(os.path.join(thumb_dir, str(donor_id // 1000), f"{donor_id}.jpg"), "wb") as f:
+            f.write(jpg)
+        db._execute("UPDATE visual_media SET thumb_path = ? WHERE id = ?", (donor_rel, donor_id))
+
+        db._execute(
+            "INSERT INTO visual_media (media_key, kind, status, thumb_path) "
+            "VALUES ('i:p-dup.jpg', 'image', 'ok', ?)",
+            (donor_rel,),
+        )
+        dup_id = int(db._query_one("SELECT id FROM visual_media WHERE media_key='i:p-dup.jpg'")["id"])
+
+        embed_tok = "embed-proxy-secret-token-123456"
+        sign_secret = "s" * 40
+        embed_app = embed_service.create_app(
+            db_obj=db,
+            store=LocalStore(db),
+            embedder=FakeEmbedder(),
+            token=embed_tok,
+            thumb_dir=thumb_dir,
+            index_enabled=False,
+        )
+        embed_tc = TestClient(embed_app)
+
+        def proxy_handler(request: httpx.Request) -> httpx.Response:
+            r = embed_tc.get(
+                str(request.url.path),
+                headers={"Authorization": request.headers.get("authorization", "")},
+            )
+            return httpx.Response(r.status_code, content=r.content, headers=dict(r.headers))
+
+        proxy_client = lambda: httpx.Client(
+            transport=httpx.MockTransport(proxy_handler),
+            base_url="http://embedder:5004",
+            headers={"Authorization": f"Bearer {embed_tok}"},
+        )
+
+        with mock.patch.object(mcp_server, "_visual_http_client", side_effect=proxy_client), \
+             mock.patch.dict(os.environ, {
+                 "VISUAL_THUMB_SIGNING_KEY": sign_secret,
+                 "VISUAL_THUMB_DIR": "",
+             }):
+            mcp_app = mcp_server.build_http_app("mcp-secret-token-1234567890")
+            c = TestClient(mcp_app)
+            valid_url = sign_thumb_url(dup_id, secret=sign_secret, ttl_sec=3600)
+            r_ok = c.get(valid_url)
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.headers["content-type"], "image/jpeg")
+            self.assertEqual(r_ok.content, jpg)
+
+            r_bad = c.get(valid_url[:-4] + "ffff")
+            self.assertEqual(r_bad.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
