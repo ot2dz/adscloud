@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
+import weakref
 from typing import Callable, Optional
 
 import numpy as np
@@ -12,6 +15,45 @@ from visual.store import VectorStore
 
 PHASH_EXACT_MAX = 6
 PHASH_RANK_BOOST = 0.05
+DEFAULT_STATS_CACHE_TTL_SEC = 300.0
+
+_monotonic = time.monotonic
+_INDEX_STATS_LOCK = threading.Lock()
+_INDEX_STATS_CACHE: dict[tuple[int, str, str], tuple[float, object, dict]] = {}
+
+
+def clear_index_stats_cache() -> None:
+    """Clear the in-memory TTL cache for _index_stats()."""
+    with _INDEX_STATS_LOCK:
+        _INDEX_STATS_CACHE.clear()
+
+
+def _stats_cache_ttl_sec() -> float:
+    raw = (os.environ.get("VISUAL_STATS_CACHE_TTL_SEC") or "").strip()
+    if not raw:
+        return DEFAULT_STATS_CACHE_TTL_SEC
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_STATS_CACHE_TTL_SEC
+
+
+def _make_ref(obj):
+    try:
+        return weakref.ref(obj)
+    except TypeError:
+        return lambda: obj
+
+
+def _store_cache_id(store: VectorStore) -> str:
+    cls = type(store).__name__
+    url = str(getattr(store, "url", "") or "").strip()
+    if url:
+        return f"{cls}:{url}"
+    inner_db = getattr(store, "db", None)
+    if inner_db is not None:
+        return f"{cls}:db:{id(inner_db)}"
+    return f"{cls}:{id(store)}"
 
 
 def default_thresholds() -> dict[str, float]:
@@ -84,7 +126,7 @@ def _load_prices(db, product_keys: list[str]) -> dict[str, dict]:
     return out
 
 
-def _index_stats(db, store: VectorStore, model_version: str) -> dict:
+def _compute_index_stats(db, store: VectorStore, model_version: str) -> dict:
     dz_row = db._query_one(
         "SELECT COUNT(*) AS c FROM meta_ads WHERE market IS NULL OR market = 'dz'"
     )
@@ -104,6 +146,27 @@ def _index_stats(db, store: VectorStore, model_version: str) -> dict:
         "indexed_ads": indexed_ads,
         "coverage_pct_dz_ads": pct,
     }
+
+
+def _index_stats(db, store: VectorStore, model_version: str) -> dict:
+    ttl = _stats_cache_ttl_sec()
+    if ttl <= 0.0:
+        return _compute_index_stats(db, store, model_version)
+    key = (id(db), _store_cache_id(store), str(model_version or ""))
+    with _INDEX_STATS_LOCK:
+        now = _monotonic()
+        entry = _INDEX_STATS_CACHE.get(key)
+        if entry is not None:
+            expires_at, db_ref, cached = entry
+            if now < expires_at and db_ref() is db:
+                return dict(cached)
+        fresh = _compute_index_stats(db, store, model_version)
+        _INDEX_STATS_CACHE[key] = (
+            _monotonic() + ttl,
+            _make_ref(db),
+            dict(fresh),
+        )
+        return dict(fresh)
 
 
 def _fetch_ads_for_media(
@@ -218,7 +281,7 @@ def search(
     grouped: bool = False,
     max_per_media: int = 3,
     thresholds: Optional[dict[str, float]] = None,
-    k_initial: int = 500,
+    k_initial: int = 150,
     k_max: Optional[int] = None,
     thumb_url_fn: Optional[Callable[[int], Optional[str]]] = None,
 ) -> dict:

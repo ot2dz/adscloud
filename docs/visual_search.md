@@ -12,7 +12,7 @@
    ▼
 adscloud-mcp (المنفذ 5003، خارجي عبر mcp.ads.botdz.com)
    ├─ 11 أداة أصلية بلا أي تغيير (محمية بعقد test_mcp_contract.py)
-   ├─ أداة search_by_image (rate limit 30/min، توسيع مرشحين k: 500→1000→2000→4000)
+   ├─ أداة search_by_image (rate limit 30/min، توسيع مرشحين k: 150→300→600→1200→2400→4000)
    └─ GET /visual/thumb/<media_id>?exp=<unix>&sig=<hmac_sha256> (موقّع قصير الصلاحية 1h)
         │  شبكة Coolify الداخلية فقط (Bearer EMBED_SERVICE_TOKEN)
         ▼
@@ -264,7 +264,7 @@ collection: adscloud_<slug>     دون تعديل meta_ads أو save_ad أو ص�
 الأسماء الكاملة موثقة في `.env.example` (بلا قيم سرية):
 - **مشتركة:** `VISUAL_STORE=qdrant`، `QDRANT_URL=http://adscloud-qdrant:6333`، `QDRANT_ON_DISK=true`، `EMBED_SERVICE_TOKEN` (≥ 16 حرفاً).
 - **لـ`adscloud-embedder`:** `DATABASE_URL`، `VISUAL_MODEL=google/siglip-base-patch16-224`، `VISUAL_MODEL_VERSION=google/siglip-base-patch16-224@main:rgb224`، `VISUAL_THUMB_DIR=/data/visual_thumbs`، `VISUAL_INDEX_ENABLED=on`، `VISUAL_POLL_SEC=300`، `VISUAL_BATCH=32`، `VISUAL_SUB_BATCH=8`، `VISUAL_QUERY_THREADS=3`، `VISUAL_INDEXER_THREADS=1`.
-- **لـ`adscloud-mcp`:** `EMBED_SERVICE_URL=http://adscloud-embedder:5004`، `MCP_PUBLIC_URL=https://mcp.ads.botdz.com`، `VISUAL_THUMB_SIGNING_KEY` (≥ 32 حرفاً)، `VISUAL_THUMB_TTL_SEC=3600`، `VISUAL_RATE_PER_MIN=30`، `VISUAL_K_MAX=4000`، `VISUAL_T_EXACT=0.92`، `VISUAL_T_SAME=0.88`، `VISUAL_T_SIMILAR=0.712`.
+- **لـ`adscloud-mcp`:** `EMBED_SERVICE_URL=http://adscloud-embedder:5004`، `MCP_PUBLIC_URL=https://mcp.ads.botdz.com`، `VISUAL_THUMB_SIGNING_KEY` (≥ 32 حرفاً)، `VISUAL_THUMB_TTL_SEC=3600`، `VISUAL_RATE_PER_MIN=30`، `VISUAL_K_MAX=4000`، `VISUAL_STATS_CACHE_TTL_SEC=300`، `VISUAL_T_EXACT=0.92`، `VISUAL_T_SAME=0.88`، `VISUAL_T_SIMILAR=0.712`.
 
 ### خطوات النشر المقترحة على Coolify
 1. **خدمة Qdrant داخلية (`adscloud-qdrant`):** صورة `qdrant/qdrant:v1.13.4` (أو أحدث `v1.x` مستقر)، شبكة داخلية فقط (بلا دومين عام)، volume دائم على `/qdrant/storage`، حد RAM **`512m`**، حد CPU **`0.5`**.

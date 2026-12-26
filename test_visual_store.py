@@ -38,6 +38,7 @@ class _MockQdrant:
     def __init__(self) -> None:
         self.collections: dict[str, dict] = {}
         self.points: dict[str, dict[int, list[float]]] = {}
+        self.search_requests: list[dict] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -68,6 +69,7 @@ class _MockQdrant:
             if col not in self.collections:
                 return httpx.Response(404, json={"status": {"error": "Not found"}})
             body = json.loads(request.content.decode("utf-8"))
+            self.search_requests.append(body)
             q = np.asarray(body["vector"], dtype=np.float32)
             lim = int(body.get("limit", 10))
             scored = []
@@ -155,6 +157,23 @@ class VisualStoreTest(unittest.TestCase):
         # Model version isolation in Qdrant
         self.assertEqual(qs.count("other@v2"), 0)
         self.assertEqual(qs.query("other@v2", _unit([1, 0, 0, 0]), k=5), [])
+
+    def test_qdrant_query_caps_hnsw_ef_at_256(self):
+        mq = _MockQdrant()
+        client = httpx.Client(transport=httpx.MockTransport(mq.handler), base_url="http://qdrant:6333")
+        qs = QdrantStore("http://qdrant:6333", client=client, on_disk=True)
+        mv = "siglip@v1"
+        qs.upsert(mv, [(1, _unit([1, 0, 0, 0]))])
+
+        qs.query(mv, _unit([1, 0, 0, 0]), k=50)
+        qs.query(mv, _unit([1, 0, 0, 0]), k=150)
+        qs.query(mv, _unit([1, 0, 0, 0]), k=500)
+        qs.query(mv, _unit([1, 0, 0, 0]), k=4000)
+
+        efs = [req["params"]["hnsw_ef"] for req in mq.search_requests]
+        lims = [req["limit"] for req in mq.search_requests]
+        self.assertEqual(lims, [50, 150, 500, 4000])
+        self.assertEqual(efs, [128, 150, 256, 256])
 
     def test_qdrant_requires_url(self):
         with mock.patch.dict(os.environ, {"VISUAL_STORE": "qdrant", "QDRANT_URL": ""}):

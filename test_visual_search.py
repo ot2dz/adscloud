@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -278,6 +281,100 @@ class VisualSearchTest(unittest.TestCase):
         self.assertEqual(idx["indexed_ads"], 1)
         self.assertAlmostEqual(idx["coverage_pct_dz_ads"], 50.0, places=1)
         self.assertTrue(out["results"][0]["thumbnail_url"].startswith("/visual/thumb/"))
+
+    def test_default_k_initial_is_150_with_gradual_expansion(self):
+        q = _u(1.0, 0.0)
+        self._add_indexed("k1", "mk1", q)
+        out = search(self.db, self.store, model_version=MV, query_vec=q, thresholds=THRESH)
+        self.assertEqual(out["summary"]["candidate_pool"]["k_searched"], 150)
+        self.assertEqual(out["summary"]["candidate_pool"]["expanded_times"], 0)
+
+    def test_index_stats_ttl_cache_reuses_and_expires(self):
+        import visual.search as vsearch
+
+        q = _u(1.0, 0.0)
+        self._add_indexed("t1", "mt1", q)
+        vsearch.clear_index_stats_cache()
+
+        now = [1000.0]
+        count_calls = [0]
+        orig_count = self.store.count
+
+        def spy_count(mv):
+            count_calls[0] += 1
+            return orig_count(mv)
+
+        with mock.patch.dict(os.environ, {"VISUAL_STATS_CACHE_TTL_SEC": "300"}), \
+             mock.patch.object(vsearch, "_monotonic", side_effect=lambda: now[0]), \
+             mock.patch.object(self.store, "count", side_effect=spy_count):
+            out1 = search(self.db, self.store, model_version=MV, query_vec=q, thresholds=THRESH)
+            self.assertEqual(count_calls[0], 1)
+            self.assertEqual(out1["summary"]["index"]["indexed_media"], 1)
+            self.assertEqual(out1["summary"]["index"]["indexed_ads"], 1)
+
+            # Within TTL (t = 1200 < 1300): cache hit even with a new store instance for same DB
+            now[0] = 1200.0
+            self._add_indexed("t2", "mt2", _u(0.95, 0.3))
+            store2 = LocalStore(self.db)
+            with mock.patch.object(store2, "count", side_effect=spy_count):
+                out2 = search(self.db, store2, model_version=MV, query_vec=q, thresholds=THRESH)
+            self.assertEqual(count_calls[0], 1)
+            self.assertEqual(out2["summary"]["index"], out1["summary"]["index"])
+            self.assertEqual(
+                set(out2["summary"]["candidate_pool"].keys()),
+                {"k_searched", "media_considered", "ads_considered", "expanded_times", "reached_k_max"},
+            )
+
+            # After TTL expiry (t = 1301 >= 1300): recomputes and picks up newly indexed media
+            now[0] = 1301.0
+            out3 = search(self.db, self.store, model_version=MV, query_vec=q, thresholds=THRESH)
+            self.assertEqual(count_calls[0], 2)
+            self.assertEqual(out3["summary"]["index"]["indexed_media"], 2)
+            self.assertEqual(out3["summary"]["index"]["indexed_ads"], 2)
+
+    def test_index_stats_cache_thread_safe(self):
+        import visual.search as vsearch
+
+        q = _u(1.0, 0.0)
+        self._add_indexed("ts1", "mts1", q)
+        vsearch.clear_index_stats_cache()
+
+        count_calls = [0]
+        count_lock = threading.Lock()
+        orig_count = self.store.count
+
+        def slow_count(mv):
+            time.sleep(0.02)
+            with count_lock:
+                count_calls[0] += 1
+            return orig_count(mv)
+
+        results = []
+        errors = []
+        barrier = threading.Barrier(6)
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                out = search(self.db, self.store, model_version=MV, query_vec=q, thresholds=THRESH)
+                results.append(out["summary"]["index"])
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        with mock.patch.dict(os.environ, {"VISUAL_STATS_CACHE_TTL_SEC": "300"}), \
+             mock.patch.object(self.store, "count", side_effect=slow_count):
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join(timeout=10)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 6)
+        self.assertEqual(count_calls[0], 1)
+        for r in results:
+            self.assertEqual(r["indexed_media"], 1)
+            self.assertEqual(r["indexed_ads"], 1)
 
 
 if __name__ == "__main__":

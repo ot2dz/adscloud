@@ -189,7 +189,7 @@ class QdrantStore(VectorStore):
                 "limit": k,
                 "with_payload": False,
                 "with_vector": False,
-                "params": {"hnsw_ef": max(200, k)},
+                "params": {"hnsw_ef": min(max(128, k), 256)},
             },
         )
         if resp.status_code == 404:
